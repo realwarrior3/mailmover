@@ -1,0 +1,293 @@
+from __future__ import annotations
+
+import imaplib
+import re
+import traceback
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Callable, ContextManager, Iterable
+
+from imapclient import IMAPClient
+from imapclient.exceptions import IMAPClientError
+
+from .config import Settings
+from .folders import (
+    join_folder,
+    normalize_delimiter,
+    target_folder_parts,
+)
+from .mime import flags_for_append
+from .repository import Repository
+from .security import CredentialCipher, CredentialError
+from .storage import Storage, StorageError
+from .sync_utils import JobCancelled, friendly_imap_error
+from .utils import parse_iso, truncate
+
+
+SYSTEM_APPEND_FLAGS = {"\\seen", "\\answered", "\\flagged", "\\draft", "\\deleted"}
+
+
+@dataclass
+class ExportStats:
+    folders_created: int = 0
+    exported: int = 0
+    skipped: int = 0
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def status(self) -> str:
+        return "partial" if self.errors else "success"
+
+
+ClientFactory = Callable[[dict[str, Any], str, Settings], ContextManager[IMAPClient]]
+
+
+def parse_append_response(response: Any) -> tuple[int | None, int | None]:
+    text = repr(response)
+    match = re.search(r"APPENDUID\s+(\d+)\s+(\d+)", text, re.IGNORECASE)
+    if not match:
+        return None, None
+    return int(match.group(2)), int(match.group(1))
+
+
+def _decode_folder_name(value: Any) -> str:
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
+class ExportService:
+    def __init__(
+        self,
+        repo: Repository,
+        storage: Storage,
+        cipher: CredentialCipher,
+        settings: Settings,
+        client_factory: ClientFactory,
+    ):
+        self.repo = repo
+        self.storage = storage
+        self.cipher = cipher
+        self.settings = settings
+        self.client_factory = client_factory
+
+    def export_messages(
+        self,
+        source_account_id: int,
+        target_account_id: int,
+        job_id: str,
+        *,
+        folder_ids: Iterable[int] | None = None,
+        message_ids: Iterable[int] | None = None,
+        target_prefix: str = "",
+        include_deleted: bool = False,
+        force: bool = False,
+    ) -> ExportStats:
+        stats = ExportStats()
+        if source_account_id == target_account_id:
+            message = "Джерело та ціль не можуть бути одним акаунтом"
+            self.repo.finish_job(job_id, "error", message, error=message)
+            return stats
+
+        source = self.repo.get_account(source_account_id)
+        target = self.repo.get_account(target_account_id)
+        if not source or not target:
+            message = "Акаунт-джерело або акаунт-ціль не знайдено"
+            self.repo.finish_job(job_id, "error", message, error=message)
+            return stats
+
+        self.repo.start_job(job_id)
+        self._log(
+            job_id,
+            f"Експорт {source['name']} → {target['name']} "
+            f"({target['host']}:{target['port']})",
+        )
+        total = self.repo.count_export_messages(
+            source_account_id, folder_ids=folder_ids, message_ids=message_ids
+        )
+        self.repo.update_job(job_id, {"progress_total": total})
+        if total == 0:
+            message = "Немає листів для експорту"
+            self.repo.finish_job(job_id, "success", message)
+            self._log(job_id, message)
+            return stats
+
+        self._log(job_id, f"Листів до обробки: {total}")
+
+        try:
+            password = self.cipher.decrypt(target["password_enc"])
+            with self.client_factory(target, password, self.settings) as client:
+                existing_folders, target_delimiter = self._target_folders(client)
+                self._log(
+                    job_id,
+                    f"Цільовий сервер: папок {len(existing_folders)}, "
+                    f"роздільник {target_delimiter!r}",
+                )
+
+                for index, message in enumerate(
+                    self.repo.iter_export_messages(
+                        source_account_id,
+                        folder_ids=folder_ids,
+                        message_ids=message_ids,
+                    ),
+                    start=1,
+                ):
+                    self._check_cancel(job_id)
+                    source_parts = message.get("folder_path_parts") or [
+                        message.get("folder_remote_name") or "INBOX"
+                    ]
+                    folder_parts = target_folder_parts(
+                        source_parts, target_prefix, target_delimiter
+                    )
+                    target_folder = join_folder(folder_parts, target_delimiter)
+                    progress_text = f"Експорт «{target_folder}»: {index}/{total}"
+
+                    if not force and self.repo.export_exists(
+                        int(message["id"]), target_account_id, target_folder
+                    ):
+                        stats.skipped += 1
+                        self.repo.advance_job_progress(job_id, 1, progress_text)
+                        continue
+
+                    try:
+                        created = self._ensure_target_folder(
+                            client, target_folder, existing_folders, target_delimiter
+                        )
+                        if created:
+                            stats.folders_created += created
+                        raw = self.storage.read_message(message["storage_path"])
+                        flags = flags_for_append(
+                            message.get("flags", []), include_deleted=include_deleted
+                        )
+                        msg_time = (
+                            parse_iso(message.get("internal_date"))
+                            or parse_iso(message.get("date_utc"))
+                        )
+                        response = self._append_message(
+                            client, target_folder, raw, flags, msg_time, job_id
+                        )
+                        target_uid, target_uidvalidity = parse_append_response(response)
+                        self.repo.record_export(
+                            int(message["id"]),
+                            target_account_id,
+                            target_folder,
+                            target_uid,
+                            target_uidvalidity,
+                            truncate(repr(response), 1000),
+                        )
+                        stats.exported += 1
+                    except JobCancelled:
+                        raise
+                    except (StorageError, OSError) as exc:
+                        text = f"Лист #{message['id']}: {exc}"
+                        stats.errors.append(text)
+                        self._log(job_id, f"ПОМИЛКА: {text}")
+                    except Exception as exc:
+                        text = (
+                            f"Лист #{message['id']} «{truncate(message.get('subject'), 80)}»: "
+                            f"{friendly_imap_error(exc)}"
+                        )
+                        stats.errors.append(text)
+                        self._log(job_id, f"ПОМИЛКА: {text}")
+
+                    self.repo.advance_job_progress(job_id, 1, progress_text)
+
+            status = stats.status
+            message = (
+                f"Експортовано {stats.exported}, пропущено {stats.skipped}, "
+                f"помилок {len(stats.errors)}, створено папок {stats.folders_created}"
+            )
+            self.repo.finish_job(job_id, status, message)
+            self._log(job_id, message)
+            return stats
+
+        except JobCancelled:
+            message = "Експорт скасовано користувачем"
+            self.repo.finish_job(job_id, "cancelled", message)
+            self._log(job_id, message)
+            return stats
+        except CredentialError as exc:
+            message = str(exc)
+            self._log(job_id, f"ERROR: {message}")
+            self.repo.finish_job(job_id, "error", message, error=message)
+            return stats
+        except Exception as exc:
+            message = friendly_imap_error(exc)
+            self._log(job_id, traceback.format_exc())
+            self._log(job_id, f"ERROR: {message}")
+            self.repo.finish_job(job_id, "error", message, error=message)
+            return stats
+
+    def _target_folders(self, client: IMAPClient) -> tuple[set[str], str | None]:
+        folders = client.list_folders()
+        names: set[str] = {"INBOX"}
+        delimiter: str | None = None
+        for _flags, raw_delimiter, raw_name in folders:
+            value = normalize_delimiter(raw_delimiter)
+            if delimiter is None and value:
+                delimiter = value
+            name = _decode_folder_name(raw_name)
+            names.add(name)
+            if name.upper() == "INBOX":
+                names.add("INBOX")
+        return names, delimiter
+
+    def _ensure_target_folder(
+        self,
+        client: IMAPClient,
+        target_folder: str,
+        existing: set[str],
+        delimiter: str | None,
+    ) -> int:
+        if target_folder.upper() == "INBOX" or target_folder in existing:
+            return 0
+        created = 0
+        parts = target_folder.split(delimiter) if delimiter else [target_folder]
+        for depth in range(1, len(parts) + 1):
+            candidate = delimiter.join(parts[:depth]) if delimiter else parts[0]
+            if candidate.upper() == "INBOX" or candidate in existing:
+                continue
+            try:
+                client.create_folder(candidate)
+                created += 1
+            except Exception:
+                if not client.folder_exists(candidate):
+                    raise
+            existing.add(candidate)
+            try:
+                client.subscribe_folder(candidate)
+            except Exception:
+                pass
+        return created
+
+    def _append_message(
+        self,
+        client: IMAPClient,
+        target_folder: str,
+        raw: bytes,
+        flags: list[str],
+        msg_time: datetime | None,
+        job_id: str,
+    ) -> Any:
+        try:
+            return client.append(target_folder, raw, flags=flags, msg_time=msg_time)
+        except (IMAPClientError, imaplib.IMAP4.error):
+            # The server rejected the flags (often custom keywords). Retry with
+            # only standard flags; do not do this for network errors, because
+            # the first APPEND may have succeeded.
+            system_flags = [flag for flag in flags if flag.casefold() in SYSTEM_APPEND_FLAGS]
+            if system_flags and system_flags != flags:
+                self._log(
+                    job_id,
+                    f"  Сервер не прийняв частину прапорців; повторюю лише з системними: "
+                    f"{', '.join(system_flags)}",
+                )
+                return client.append(target_folder, raw, flags=system_flags, msg_time=msg_time)
+            raise
+
+    def _log(self, job_id: str, line: str) -> None:
+        self.repo.append_job_log(job_id, line)
+
+    def _check_cancel(self, job_id: str) -> None:
+        if self.repo.is_cancel_requested(job_id):
+            raise JobCancelled()

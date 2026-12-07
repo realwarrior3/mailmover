@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}Листи · {{ account.name }} · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><a href="/accounts/{{ account.id }}">{{ account.name }}</a></p>
+    <h1>{% if selected_folder %}{{ selected_folder.remote_name }}{% else %}Усі листи{% endif %}</h1>
+    <p class="muted">Знайдено {{ total }} листів{% if selected_folder %} у вибраній папці{% endif %}.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/accounts/{{ account.id }}" class="btn btn-ghost">До акаунта</a>
+    <a href="/exports?source_account_id={{ account.id }}" class="btn">Експорт папок</a>
+  </div>
+</div>
+
+<div class="browse-layout">
+  <aside class="card folder-sidebar">
+    <div class="card-head compact"><h2>Папки</h2></div>
+    <nav class="folder-list">
+      <a href="/accounts/{{ account.id }}/browse" class="folder-link {% if not selected_folder %}active{% endif %}">
+        <span>Усі листи</span><span class="count">{{ total_in_account }}</span>
+      </a>
+      {% for item in folders %}
+        <a href="/accounts/{{ account.id }}/browse?folder_id={{ item.id }}"
+           class="folder-link {% if selected_folder and selected_folder.id == item.id %}active{% endif %}"
+           style="padding-left: {{ 10 + item.depth * 14 }}px">
+          <span>{% if item.selectable %}{{ item.name }}{% else %}<span class="muted">{{ item.name }}</span>{% endif %}</span>
+          <span class="count">{{ item.message_count }}</span>
+        </a>
+      {% endfor %}
+    </nav>
+  </aside>
+
+  <section class="browse-main">
+    <form method="get" action="/accounts/{{ account.id }}/browse" class="card search-bar">
+      {% if selected_folder %}<input type="hidden" name="folder_id" value="{{ selected_folder.id }}">{% endif %}
+      <input type="search" name="q" value="{{ q }}" placeholder="Пошук за темою, відправником, отримувачем або Message-ID">
+      <button type="submit" class="btn">Знайти</button>
+      {% if q %}<a href="/accounts/{{ account.id }}/browse{% if selected_folder %}?folder_id={{ selected_folder.id }}{% endif %}" class="btn btn-ghost">Очистити</a>{% endif %}
+    </form>
+
+    {% if messages %}
+      <form method="post" action="/exports/messages" class="card table-card" id="messages-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="source_account_id" value="{{ account.id }}">
+        <div class="bulk-toolbar">
+          <label class="check-inline">
+            <input type="checkbox" data-check-all>
+            <span>Вибрати все на сторінці</span>
+          </label>
+          <div class="bulk-actions">
+            {% if target_accounts %}
+              <label class="inline-field">
+                <span>Цільовий акаунт</span>
+                <select name="target_account_id" required>
+                  {% for target in target_accounts %}
+                    <option value="{{ target.id }}">{{ target.name }} &lt;{{ target.email }}&gt;</option>
+                  {% endfor %}
+                </select>
+              </label>
+              <label class="check-inline">
+                <input type="checkbox" name="include_deleted" value="1">
+                <span>Разом з \Deleted</span>
+              </label>
+              <button type="submit" class="btn btn-primary btn-small">Експортувати вибрані</button>
+            {% else %}
+              <span class="muted small">Щоб експортувати листи, додайте ще один акаунт.</span>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="message-table">
+            <thead>
+              <tr>
+                <th class="check-col"></th>
+                <th>Дата</th>
+                <th>Відправник / тема</th>
+                <th>Папка</th>
+                <th>Прапорці</th>
+                <th class="size-col">Розмір</th>
+              </tr>
+            </thead>
+            <tbody>
+            {% for message in messages %}
+              <tr class="{% if message.remote_deleted %}row-deleted{% endif %}">
+                <td class="check-col">
+                  <input type="checkbox" name="message_ids" value="{{ message.id }}" data-check-item>
+                </td>
+                <td class="nowrap muted small">{{ (message.date_utc or message.internal_date)|dt }}</td>
+                <td>
+                  <a href="/accounts/{{ account.id }}/messages/{{ message.id }}" class="message-subject">
+                    {{ message.subject or '(без теми)' }}
+                  </a>
+                  <div class="muted small">{{ message.from_addr or '—' }}</div>
+                  {% if message.remote_deleted %}<span class="badge badge-muted">немає на сервері</span>{% endif %}
+                </td>
+                <td class="muted small">{{ message.folder_display }}</td>
+                <td>
+                  {% for flag in message.flags %}
+                    <span class="badge badge-flag">{{ flag|flag_label }}</span>
+                  {% endfor %}
+                </td>
+                <td class="nowrap muted small">{{ message.size|size }}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </form>
+
+      {% if pages > 1 %}
+        <nav class="pagination card">
+          {% if page > 1 %}
+            <a class="btn btn-small" href="{{ request.url.include_query_params(page=page-1) }}">← Назад</a>
+          {% else %}<span></span>{% endif %}
+          <span class="muted small">Сторінка {{ page }} з {{ pages }}</span>
+          {% if page < pages %}
+            <a class="btn btn-small" href="{{ request.url.include_query_params(page=page+1) }}">Далі →</a>
+          {% else %}<span></span>{% endif %}
+        </nav>
+      {% endif %}
+    {% else %}
+      <div class="card empty-state">
+        <h2>{% if q %}Нічого не знайдено{% else %}Листів немає{% endif %}</h2>
+        <p>{% if q %}Спробуйте змінити запит або вибрати іншу папку.{% else %}Запустіть синхронізацію акаунта, щоб завантажити листи.{% endif %}</p>
+      </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

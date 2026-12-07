@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Огляд · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Панель керування</p>
+    <h1>Огляд архіву</h1>
+    <p class="muted">Синхронізація IMAP-акаунтів у локальне сховище та перенесення листів між серверами.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/accounts/new" class="btn btn-primary">Додати акаунт</a>
+    <a href="/exports" class="btn">Експорт</a>
+  </div>
+</div>
+
+{% if not auth_configured %}
+  <div class="flash flash-error">Не задано <code>MAILMOVER_ADMIN_PASSWORD</code>. Вхід у веб-інтерфейс заблокований.</div>
+{% endif %}
+{% if stats.insecure_accounts %}
+  <div class="flash flash-warning">
+    {{ stats.insecure_accounts }} акаунт(ів) працюють без перевірки TLS або без шифрування.
+    Використовуйте це лише для старих серверів, до яких немає іншого доступу.
+  </div>
+{% endif %}
+
+<section class="stats-grid">
+  <div class="stat card">
+    <span class="stat-label">Акаунти</span>
+    <strong>{{ stats.accounts }}</strong>
+    <span class="stat-note">{{ stats.folders }} папок</span>
+  </div>
+  <div class="stat card">
+    <span class="stat-label">Листи</span>
+    <strong>{{ stats.messages }}</strong>
+    <span class="stat-note">локальний архів</span>
+  </div>
+  <div class="stat card">
+    <span class="stat-label">Обсяг</span>
+    <strong>{{ stats.total_size|size }}</strong>
+    <span class="stat-note">без стиснення</span>
+  </div>
+  <div class="stat card">
+    <span class="stat-label">Активні завдання</span>
+    <strong>{{ stats.active_jobs }}</strong>
+    <span class="stat-note"><a href="/jobs">журнал завдань</a></span>
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head">
+      <h2>Акаунти</h2>
+      <a href="/accounts" class="link">Усі акаунти</a>
+    </div>
+    {% if accounts %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Акаунт</th><th>Листи</th><th>Статус</th></tr></thead>
+          <tbody>
+          {% for account in accounts %}
+            <tr>
+              <td>
+                <a href="/accounts/{{ account.id }}" class="strong-link">{{ account.name }}</a>
+                <div class="muted small">{{ account.email }} · {{ account.host }}</div>
+              </td>
+              <td>{{ account.message_count }}</td>
+              <td><span class="badge status-{{ account.status }}">{{ account.status|account_status }}</span></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state">
+        <p>Ще немає жодного акаунта.</p>
+        <a href="/accounts/new" class="btn btn-primary">Додати перший акаунт</a>
+      </div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Останні завдання</h2>
+      <a href="/jobs" class="link">Усі завдання</a>
+    </div>
+    {% if jobs %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Тип</th><th>Статус</th><th>Створено</th></tr></thead>
+          <tbody>
+          {% for job in jobs %}
+            <tr>
+              <td><a href="/jobs/{{ job.id }}">{{ job.kind|job_kind }}</a></td>
+              <td><span class="badge job-{{ job.status }}">{{ job.status|job_status }}</span></td>
+              <td class="muted small">{{ job.created_at|dt }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state"><p>Завдань ще не було.</p></div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

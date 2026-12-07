@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Завдання · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Фонові операції</p>
+    <h1>Завдання</h1>
+    <p class="muted">Синхронізації та експорти. Усього: {{ total }}.</p>
+  </div>
+</div>
+
+{% if jobs %}
+<section class="card">
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Тип</th><th>Статус</th><th>Прогрес</th><th>Повідомлення</th><th>Створено</th><th></th></tr></thead>
+      <tbody>
+      {% for job in jobs %}
+        <tr>
+          <td><a href="/jobs/{{ job.id }}" class="strong-link">{{ job.kind|job_kind }}</a></td>
+          <td><span class="badge job-{{ job.status }}">{{ job.status|job_status }}</span></td>
+          <td>
+            <div class="progress progress-small">
+              <span style="width: {{ job.progress_percent }}%"></span>
+            </div>
+            <span class="muted small">{{ job.progress_done }} / {{ job.progress_total }}</span>
+          </td>
+          <td class="muted small">{{ job.message|truncate_text(90) or '—' }}</td>
+          <td class="muted small nowrap">{{ job.created_at|dt }}</td>
+          <td><a href="/jobs/{{ job.id }}" class="btn btn-small">Деталі</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% if pages > 1 %}
+<nav class="pagination card">
+  {% if page > 1 %}<a class="btn btn-small" href="{{ request.url.include_query_params(page=page-1) }}">← Назад</a>{% else %}<span></span>{% endif %}
+  <span class="muted small">Сторінка {{ page }} з {{ pages }}</span>
+  {% if page < pages %}<a class="btn btn-small" href="{{ request.url.include_query_params(page=page+1) }}">Далі →</a>{% else %}<span></span>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<div class="card empty-state">
+  <h2>Завдань немає</h2>
+  <p>Синхронізації та експорти з'являться тут.</p>
+</div>
+{% endif %}
+{% endblock %}

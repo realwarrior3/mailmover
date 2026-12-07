@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Завдання {{ job.id[:8] }} · {{ app_name }}{% endblock %}
+{% block head %}
+  {% if refresh_seconds %}<meta http-equiv="refresh" content="{{ refresh_seconds }}">{% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Завдання {{ job.id[:8] }}</p>
+    <h1>{{ job.kind|job_kind }}</h1>
+    <p class="muted">Створено {{ job.created_at|dt }}{% if job.started_at %} · запущено {{ job.started_at|dt }}{% endif %}{% if job.finished_at %} · завершено {{ job.finished_at|dt }}{% endif %}</p>
+  </div>
+  <div class="page-actions">
+    <span class="badge badge-large job-{{ job.status }}">{{ job.status|job_status }}</span>
+    <a href="/jobs" class="btn btn-ghost">Усі завдання</a>
+  </div>
+</div>
+
+<section class="card">
+  <div class="progress"><span style="width: {{ job.progress_percent }}%"></span></div>
+  <div class="progress-meta">
+    <span>{{ job.message or 'Очікування…' }}</span>
+    <span class="mono">{{ job.progress_done }} / {{ job.progress_total }} ({{ job.progress_percent }}%)</span>
+  </div>
+  {% if job.status in ['queued', 'running'] %}
+    <form method="post" action="/jobs/{{ job.id }}/cancel" class="form-actions" data-confirm="Скасувати це завдання?">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-danger btn-small">Скасувати</button>
+    </form>
+  {% endif %}
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head"><h2>Параметри</h2></div>
+    <dl class="meta-list">
+      <dt>Тип</dt><dd>{{ job.kind|job_kind }}</dd>
+      {% if source %}<dt>Джерело</dt><dd><a href="/accounts/{{ source.id }}">{{ source.name }}</a></dd>{% endif %}
+      {% if target %}<dt>Ціль</dt><dd><a href="/accounts/{{ target.id }}">{{ target.name }}</a></dd>{% endif %}
+      {% if job.details.get('trigger') %}<dt>Запуск</dt><dd>{{ job.details.get('trigger') }}</dd>{% endif %}
+      {% if job.details.get('target_prefix') %}<dt>Префікс</dt><dd class="mono">{{ job.details.get('target_prefix') }}</dd>{% endif %}
+      {% if job.details.get('folder_ids') %}<dt>Папок вибрано</dt><dd>{{ job.details.get('folder_ids')|length }}</dd>{% endif %}
+      {% if job.details.get('message_count') %}<dt>Листів вибрано</dt><dd>{{ job.details.get('message_count') }}</dd>{% endif %}
+      {% if job.details.get('force') %}<dt>Повторний експорт</dt><dd>так</dd>{% endif %}
+    </dl>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Підсумок</h2></div>
+    {% if job.status == 'success' %}<p>Завдання виконано успішно.</p>{% endif %}
+    {% if job.status == 'partial' %}<p>Завдання виконано частково. Перегляньте журнал помилок нижче.</p>{% endif %}
+    {% if job.status == 'error' %}<p class="error-text">Завдання завершилося помилкою.</p>{% endif %}
+    {% if job.status == 'cancelled' %}<p>Завдання скасовано.</p>{% endif %}
+    {% if job.status in ['queued', 'running'] %}<p class="muted">Сторінка оновлюється автоматично.</p>{% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>Журнал</h2></div>
+  <pre class="job-log">{{ job.log or 'Журнал порожній.' }}</pre>
+</section>
+{% endblock %}

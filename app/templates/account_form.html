@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{% if is_new %}Новий акаунт{% else %}Редагування акаунта{% endif %} · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">{% if is_new %}Новий IMAP-акаунт{% else %}Акаунт #{{ account.id }}{% endif %}</p>
+    <h1>{% if is_new %}Додати акаунт{% else %}Налаштування акаунта{% endif %}</h1>
+  </div>
+</div>
+
+{% if error %}
+  <div class="flash flash-error">{{ error }}</div>
+{% endif %}
+
+<form method="post" action="{% if is_new %}/accounts{% else %}/accounts/{{ account.id }}{% endif %}" class="card form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+  <div class="form-grid">
+    <label class="field">
+      <span>Назва акаунта</span>
+      <input type="text" name="name" value="{{ account.name or '' }}" placeholder="Наприклад, Робоча пошта">
+      <small>Якщо залишити порожнім, буде використано email.</small>
+    </label>
+
+    <label class="field">
+      <span>Email</span>
+      <input type="email" name="email" value="{{ account.email or '' }}" required placeholder="user@example.com">
+    </label>
+
+    <label class="field">
+      <span>IMAP-сервер</span>
+      <input type="text" name="host" value="{{ account.host or '' }}" required placeholder="imap.example.com або 192.0.2.10">
+      <small>Лише ім'я або IP-адреса, без <code>imap://</code>.</small>
+    </label>
+
+    <label class="field">
+      <span>Порт</span>
+      <input type="number" id="port" name="port" value="{{ account.port or 993 }}" min="1" max="65535" required>
+    </label>
+
+    <label class="field">
+      <span>Режим з'єднання</span>
+      <select id="ssl_mode" name="ssl_mode" data-imap-mode>
+        <option value="ssl" {% if account.ssl_mode == 'ssl' %}selected{% endif %}>SSL/TLS (зазвичай 993)</option>
+        <option value="starttls" {% if account.ssl_mode == 'starttls' %}selected{% endif %}>STARTTLS (зазвичай 143)</option>
+        <option value="none" {% if account.ssl_mode == 'none' %}selected{% endif %}>Без шифрування (не рекомендується)</option>
+      </select>
+    </label>
+
+    <label class="field">
+      <span>Ім'я користувача</span>
+      <input type="text" name="username" value="{{ account.username or '' }}" required autocomplete="username" placeholder="user@example.com">
+    </label>
+
+    <label class="field">
+      <span>Пароль {% if not is_new %}(залиште порожнім, щоб не змінювати){% endif %}</span>
+      <input type="password" name="password" autocomplete="new-password" {% if is_new %}required{% endif %} placeholder="{% if is_new %}Пароль або app password{% else %}••••••••{% endif %}">
+      <small>Пароль шифрується в базі. Для Gmail/Outlook використовуйте app password.</small>
+    </label>
+
+    <label class="field">
+      <span>Інтервал синхронізації, хв</span>
+      <input type="number" name="sync_interval_minutes" value="{{ account.sync_interval_minutes or 0 }}" min="0" max="525600">
+      <small>0 — лише вручну. Наприклад, 60 — раз на годину.</small>
+    </label>
+  </div>
+
+  <div class="check-group">
+    <label class="check">
+      <input type="checkbox" name="sync_enabled" value="1" {% if account.sync_enabled %}checked{% endif %}>
+      <span>Дозволити автоматичну синхронізацію за розкладом</span>
+    </label>
+    <label class="check">
+      <input type="checkbox" name="allow_insecure_tls" value="1" {% if not account.verify_tls %}checked{% endif %}>
+      <span>Ігнорувати помилки TLS (прострочений або самопідписаний сертифікат)</span>
+    </label>
+    <label class="check">
+      <input type="checkbox" name="allow_legacy_tls" value="1" {% if account.allow_legacy_tls %}checked{% endif %}>
+      <span>Дозволити застарілі версії TLS (для дуже старих серверів)</span>
+    </label>
+  </div>
+
+  <label class="field">
+    <span>Нотатки</span>
+    <textarea name="notes" rows="3" placeholder="Наприклад: старий сервер, доступний лише за IP">{{ account.notes or '' }}</textarea>
+  </label>
+
+  <div class="alert alert-warning">
+    <strong>Для старих серверів:</strong> увімкніть «Ігнорувати помилки TLS», якщо сертифікат прострочений,
+    самопідписаний або виданий на інше ім'я. Це знижує безпеку з'єднання, але дозволяє забрати архів.
+        Пароль у такому режимі передається серверу без захисту від підміни сертифіката.
+  </div>
+
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">{% if is_new %}Додати акаунт{% else %}Зберегти зміни{% endif %}</button>
+    <a href="{% if is_new %}/accounts{% else %}/accounts/{{ account.id }}{% endif %}" class="btn btn-ghost">Скасувати</a>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% block title %}Експорт · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Перенесення пошти</p>
+    <h1>Експорт між акаунтами</h1>
+    <p class="muted">Виберіть папки джерела. Ієрархія папок, сирі листи, прапорці та internal date зберігаються.</p>
+  </div>
+</div>
+
+<section class="card">
+  <form method="get" action="/exports" class="export-selector">
+    <label class="field">
+      <span>Джерело</span>
+      <select name="source_account_id" data-auto-submit>
+        <option value="">— виберіть акаунт —</option>
+        {% for account in accounts %}
+          <option value="{{ account.id }}" {% if source and source.id == account.id %}selected{% endif %}>
+            {{ account.name }} &lt;{{ account.email }}&gt;
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="field">
+      <span>Ціль</span>
+      <select name="target_account_id" data-auto-submit>
+        <option value="">— виберіть акаунт —</option>
+        {% for account in accounts %}
+          <option value="{{ account.id }}" {% if target and target.id == account.id %}selected{% endif %}>
+            {{ account.name }} &lt;{{ account.email }}&gt;
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+    <div class="field">
+      <span>&nbsp;</span>
+      <button type="submit" class="btn">Показати папки</button>
+    </div>
+  </form>
+</section>
+
+{% if not accounts %}
+  <div class="card empty-state">
+    <h2>Немає акаунтів</h2>
+    <p>Спочатку додайте хоча б один акаунт-джерело.</p>
+    <a href="/accounts/new" class="btn btn-primary">Додати акаунт</a>
+  </div>
+{% elif not source %}
+  <div class="card empty-state">
+    <h2>Виберіть джерело</h2>
+    <p>Після вибору джерела з'являться його папки.</p>
+  </div>
+{% else %}
+  <div class="export-summary">
+    <div class="card summary-card">
+      <span class="stat-label">Джерело</span>
+      <strong>{{ source.name }}</strong>
+      <span class="muted small">{{ source.email }} · {{ source.host }}</span>
+    </div>
+    <div class="summary-arrow">→</div>
+    <div class="card summary-card">
+      <span class="stat-label">Ціль</span>
+      {% if target %}
+        <strong>{{ target.name }}</strong>
+        <span class="muted small">{{ target.email }} · {{ target.host }}</span>
+      {% else %}
+        <strong class="muted">Не вибрано</strong>
+        <span class="muted small">Виберіть цільовий акаунт вище</span>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not target %}
+    <div class="flash flash-warning">Виберіть цільовий акаунт, щоб запустити експорт.</div>
+  {% elif target.id == source.id %}
+    <div class="flash flash-error">Джерело та ціль не можуть бути одним акаунтом.</div>
+  {% endif %}
+
+  <form method="post" action="/exports/folders" class="card" id="export-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="source_account_id" value="{{ source.id }}">
+    {% if target %}<input type="hidden" name="target_account_id" value="{{ target.id }}">{% endif %}
+
+    <div class="card-head">
+      <h2>Папки джерела</h2>
+      <label class="check-inline"><input type="checkbox" data-check-all> <span>Вибрати всі з листами</span></label>
+    </div>
+
+    {% if folders %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th class="check-col"></th><th>Папка</th><th>Листи</th><th>Обсяг</th></tr></thead>
+          <tbody>
+          {% for folder in folders %}
+            <tr>
+              <td class="check-col">
+                <input type="checkbox" name="folder_ids" value="{{ folder.id }}" data-check-item
+                       {% if not folder.selectable or folder.message_count == 0 %}disabled{% endif %}>
+              </td>
+              <td>
+                <div class="folder-name" style="padding-left: {{ folder.depth * 18 }}px">
+                  <span class="folder-glyph">{% if folder.selectable %}▸{% else %}·{% endif %}</span>
+                  {{ folder.remote_name }}
+                </div>
+              </td>
+              <td>{{ folder.message_count }}</td>
+              <td class="muted">{{ folder.total_size|size }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state"><p>У цього акаунта ще немає синхронізованих папок.</p></div>
+    {% endif %}
+
+    <div class="form-grid export-options">
+      <label class="field">
+        <span>Цільовий префікс папок</span>
+        <input type="text" name="target_prefix" placeholder="Наприклад, Imported">
+        <small>Порожньо — зберегти шляхи як у джерелі. <code>Imported</code> створить <code>Imported/...</code>.</small>
+      </label>
+      <div class="check-group compact-checks">
+        <label class="check">
+          <input type="checkbox" name="include_deleted" value="1">
+          <span>Переносити прапорець <code>\Deleted</code></span>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="force" value="1">
+          <span>Повторно експортувати вже перенесені листи</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="alert alert-info">
+      За замовчуванням повторний експорт пропускає листи, які вже були успішно додані в цю саму цільову папку.
+      Прапорці <code>\Recent</code> не переносяться, бо це тимчасовий стан сесії IMAP.
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary" {% if not target or target.id == source.id %}disabled{% endif %}>
+        Почати експорт вибраних папок
+      </button>
+      <a href="/accounts/{{ source.id }}/browse" class="btn btn-ghost">Вибрати окремі листи</a>
+    </div>
+  </form>
+{% endif %}
+{% endblock %}

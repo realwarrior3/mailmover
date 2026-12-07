@@ -1,0 +1,40 @@
+[Unit]
+Description=MailMover — локальний IMAP-архів і перенесення пошти
+Documentation=file:///opt/mailmover/README.md
+After=network-online.target
+Wants=network-online.target
+
+# Сервіс підключається символьним посиланням:
+#   sudo ln -sfn /opt/mailmover/deploy/mailmover.service \
+#     /etc/systemd/system/mailmover.service
+# Код, .venv, .env і data лежать в одній теці /opt/mailmover.
+
+[Service]
+Type=simple
+User=mailmover
+Group=mailmover
+WorkingDirectory=/opt/mailmover
+EnvironmentFile=/opt/mailmover/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/mailmover/.venv/bin/python -m app
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+LimitNOFILE=65536
+
+# Мінімальні привілеї: код лише для читання, запис — тільки в каталог даних.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/mailmover/data
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

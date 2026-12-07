@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}{{ message.subject or 'Лист' }} · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">
+      <a href="/accounts/{{ account.id }}">{{ account.name }}</a>
+      {% if message.folder_id %} · <a href="/accounts/{{ account.id }}/browse?folder_id={{ message.folder_id }}">{{ folder_display }}</a>{% endif %}
+    </p>
+    <h1>{{ message.subject or '(без теми)' }}</h1>
+    <p class="muted">{{ message.from_addr or '—' }} · {{ (message.date_utc or message.internal_date)|dt }}</p>
+  </div>
+  <div class="page-actions">
+    <a href="/accounts/{{ account.id }}/messages/{{ message.id }}/download" class="btn">Завантажити .eml</a>
+    <a href="/accounts/{{ account.id }}/browse{% if message.folder_id %}?folder_id={{ message.folder_id }}{% endif %}" class="btn btn-ghost">Назад</a>
+  </div>
+</div>
+
+<div class="message-layout">
+  <article class="card message-card">
+    <div class="message-meta">
+      <div><span class="meta-label">Від</span> {{ message.from_addr or '—' }}</div>
+      <div><span class="meta-label">Кому</span> {{ message.to_addr or '—' }}</div>
+      {% if message.cc_addr %}<div><span class="meta-label">Копія</span> {{ message.cc_addr }}</div>{% endif %}
+      <div><span class="meta-label">Дата</span> {{ (message.date_utc or message.internal_date)|dt }}</div>
+      <div>
+        <span class="meta-label">Прапорці</span>
+        {% for flag in message.flags %}<span class="badge badge-flag">{{ flag|flag_label }}</span>{% else %}<span class="muted">—</span>{% endfor %}
+      </div>
+    </div>
+    <div class="message-body-wrap">
+      {% if preview %}
+        <pre class="message-body">{{ preview }}</pre>
+      {% else %}
+        <p class="muted">Текстовий вміст відсутній або не вдалося його видобути. Завантажте оригінальний .eml.</p>
+      {% endif %}
+    </div>
+  </article>
+
+  <aside class="message-side">
+    <section class="card">
+      <div class="card-head compact"><h2>Метадані</h2></div>
+      <dl class="meta-list">
+        <dt>Папка</dt><dd>{{ folder_display }}</dd>
+        <dt>Message-ID</dt><dd class="break">{{ message.message_id or '—' }}</dd>
+        <dt>UID</dt><dd class="mono">{{ message.uid }}</dd>
+        <dt>UIDVALIDITY</dt><dd class="mono">{{ message.uidvalidity }}</dd>
+        <dt>Розмір</dt><dd>{{ message.size|size }}</dd>
+        <dt>Internal date</dt><dd>{{ message.internal_date|dt }}</dd>
+        <dt>SHA-256</dt><dd class="mono break small">{{ message.sha256 }}</dd>
+        <dt>Файл</dt><dd class="mono break small">{{ message.storage_path }}</dd>
+      </dl>
+    </section>
+
+    {% if target_accounts %}
+      <section class="card">
+        <div class="card-head compact"><h2>Експорт листа</h2></div>
+        <form method="post" action="/exports/messages" class="stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="source_account_id" value="{{ account.id }}">
+          <input type="hidden" name="message_ids" value="{{ message.id }}">
+          <label class="field">
+            <span>Цільовий акаунт</span>
+            <select name="target_account_id" required>
+              {% for target in target_accounts %}
+                <option value="{{ target.id }}">{{ target.name }} &lt;{{ target.email }}&gt;</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="check">
+            <input type="checkbox" name="include_deleted" value="1">
+            <span>Зберегти прапорець \Deleted</span>
+          </label>
+          <button type="submit" class="btn btn-primary">Експортувати лист</button>
+        </form>
+      </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

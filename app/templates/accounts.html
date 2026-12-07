@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Акаунти · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Поштові акаунти</p>
+    <h1>Акаунти</h1>
+    <p class="muted">Кожен акаунт має власний локальний архів, історію синхронізацій і може бути джерелом або ціллю експорту.</p>
+  </div>
+  <div class="page-actions">
+    <a href="/accounts/new" class="btn btn-primary">Додати акаунт</a>
+  </div>
+</div>
+
+{% if accounts %}
+<section class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Акаунт</th>
+          <th>Сервер</th>
+          <th>Папки / листи</th>
+          <th>Статус</th>
+          <th>Остання синхронізація</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for account in accounts %}
+        <tr>
+          <td>
+            <a href="/accounts/{{ account.id }}" class="strong-link">{{ account.name }}</a>
+            <div class="muted small">{{ account.email }}</div>
+          </td>
+          <td>
+            <span class="mono">{{ account.host }}:{{ account.port }}</span>
+            <div class="muted small">{{ account.ssl_mode }}{% if not account.verify_tls %} · без перевірки TLS{% endif %}</div>
+          </td>
+          <td>{{ account.folder_count }} / {{ account.message_count }}</td>
+          <td><span class="badge status-{{ account.status }}">{{ account.status|account_status }}</span></td>
+          <td class="muted small">
+            {% if account.last_sync_at %}{{ account.last_sync_at|dt }}{% else %}—{% endif %}
+            {% if account.last_error %}<div class="error-text">{{ account.last_error|truncate_text(120) }}</div>{% endif %}
+          </td>
+          <td class="actions-cell">
+            <a href="/accounts/{{ account.id }}" class="btn btn-small">Відкрити</a>
+            <a href="/accounts/{{ account.id }}/browse" class="btn btn-small btn-ghost">Листи</a>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% else %}
+<section class="card empty-state">
+  <h2>Архів порожній</h2>
+  <p>Додайте IMAP-акаунт, щоб почати синхронізацію листів у локальне сховище.</p>
+  <a href="/accounts/new" class="btn btn-primary">Додати акаунт</a>
+</section>
+{% endif %}
+{% endblock %}

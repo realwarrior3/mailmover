@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Вхід · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="login-card">
+  <div class="login-brand">
+    <span class="brand-mark brand-mark-large">MM</span>
+    <div>
+      <h1>{{ app_name }}</h1>
+      <p class="muted">Локальний IMAP-архів і перенесення пошти</p>
+    </div>
+  </div>
+
+  {% if not auth_configured %}
+    <div class="flash flash-error">
+      Вхід заблоковано: у файлі <code>.env</code> не задано
+      <code>MAILMOVER_ADMIN_PASSWORD</code>. Задайте пароль і перезапустіть сервіс.
+    </div>
+  {% endif %}
+
+  <form method="post" action="/login" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      <span>Пароль адміністратора</span>
+      <input type="password" name="password" autocomplete="current-password" autofocus required>
+    </label>
+    <button type="submit" class="btn btn-primary btn-wide">Увійти</button>
+  </form>
+  <p class="hint">Доступ до веб-інтерфейсу має лише адміністратор. Для публічного доступу використовуйте HTTPS через reverse proxy.</p>
+</div>
+{% endblock %}

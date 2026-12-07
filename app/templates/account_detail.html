@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}{{ account.name }} · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Акаунт #{{ account.id }}</p>
+    <h1>{{ account.name }}</h1>
+    <p class="muted">{{ account.email }} · <span class="mono">{{ account.host }}:{{ account.port }}</span> · {{ account.ssl_mode }}{% if not account.verify_tls %} · без перевірки TLS{% endif %}</p>
+  </div>
+  <div class="page-actions">
+    <a href="/accounts/{{ account.id }}/browse" class="btn">Переглянути листи</a>
+    <a href="/exports?source_account_id={{ account.id }}" class="btn">Експорт</a>
+    <a href="/accounts/{{ account.id }}/edit" class="btn btn-ghost">Редагувати</a>
+  </div>
+</div>
+
+<div class="toolbar card">
+  <div class="toolbar-status">
+    <span class="badge status-{{ account.status }}">{{ account.status|account_status }}</span>
+    {% if account.last_sync_at %}<span class="muted small">Остання синхронізація: {{ account.last_sync_at|dt }}</span>{% endif %}
+    {% if sync_running %}<span class="badge job-running">Виконується</span>{% endif %}
+  </div>
+  <div class="toolbar-actions">
+    <form method="post" action="/accounts/{{ account.id }}/test">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-small">Перевірити з'єднання</button>
+    </form>
+    <form method="post" action="/accounts/{{ account.id }}/sync">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-primary btn-small" {% if sync_running %}disabled{% endif %}>Синхронізувати зараз</button>
+    </form>
+    <form method="post" action="/accounts/{{ account.id }}/delete" data-confirm="Видалити акаунт «{{ account.name }}» разом з усім локальним архівом? Цю дію неможливо скасувати.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-danger btn-small" {% if sync_running %}disabled{% endif %}>Видалити</button>
+    </form>
+  </div>
+</div>
+
+{% if account.last_error %}
+  <div class="flash flash-error"><strong>Остання помилка:</strong> {{ account.last_error }}</div>
+{% endif %}
+{% if not account.verify_tls %}
+  <div class="flash flash-warning">Увімкнено ігнорування помилок TLS. З'єднання вразливе до підміни сервера.</div>
+{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>Папки</h2>
+    <span class="muted small">Збережено ієрархію IMAP-папок</span>
+  </div>
+  {% if folders %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Папка</th><th>Листи</th><th>Обсяг</th><th>UIDVALIDITY</th><th>Остання обробка</th></tr>
+        </thead>
+        <tbody>
+        {% for folder in folders %}
+          <tr>
+            <td>
+              <div class="folder-name" style="padding-left: {{ folder.depth * 18 }}px">
+                <span class="folder-glyph">{% if folder.selectable %}▸{% else %}·{% endif %}</span>
+                <a href="/accounts/{{ account.id }}/browse?folder_id={{ folder.id }}">{{ folder.remote_name }}</a>
+                {% if not folder.selectable %}<span class="badge badge-muted">не вибирається</span>{% endif %}
+                {% if folder.special_use %}<span class="badge badge-muted">{{ folder.special_use }}</span>{% endif %}
+              </div>
+            </td>
+            <td>{{ folder.message_count }}{% if folder.deleted_count %} <span class="muted small">(віддал. {{ folder.deleted_count }})</span>{% endif %}</td>
+            <td class="muted">{{ folder.total_size|size }}</td>
+            <td class="mono small">{{ folder.uidvalidity if folder.uidvalidity is not none else '—' }}</td>
+            <td class="muted small">{{ folder.last_synced_at|dt }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <p>Папки ще не синхронізовані.</p>
+      <form method="post" action="/accounts/{{ account.id }}/sync">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-primary">Запустити синхронізацію</button>
+      </form>
+    </div>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>Останні завдання</h2>
+    <a href="/jobs" class="link">Усі завдання</a>
+  </div>
+  {% if jobs %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Тип</th><th>Статус</th><th>Повідомлення</th><th>Створено</th></tr></thead>
+        <tbody>
+        {% for job in jobs %}
+          <tr>
+            <td><a href="/jobs/{{ job.id }}">{{ job.kind|job_kind }}</a></td>
+            <td><span class="badge job-{{ job.status }}">{{ job.status|job_status }}</span></td>
+            <td class="muted small">{{ job.message|truncate_text(100) or '—' }}</td>
+            <td class="muted small">{{ job.created_at|dt }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">Завдань для цього акаунта ще не було.</p>
+  {% endif %}
+</section>
+{% endblock %}

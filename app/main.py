@@ -14,6 +14,7 @@ from .jobs import JobManager
 from .repository import Repository
 from .security import CredentialCipher
 from .storage import Storage
+from .utils import set_display_timezone
 from .web import auth_router, render, router
 
 logger = logging.getLogger("mailmover")
@@ -29,6 +30,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = Database(settings.db_path)
     db.initialize()
     repo = Repository(db)
+    set_display_timezone(repo.get_setting("timezone"))
     storage = Storage(settings.data_dir)
     cipher = CredentialCipher(settings.secret_key)
     jobs = JobManager(settings, repo, storage, cipher, client_factory=imap_session)

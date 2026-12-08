@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Налаштування · {{ app_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Система</p>
+    <h1>Налаштування</h1>
+    <p class="muted">Часова зона інтерфейсу та журналів, а також автоматичне очищення локального архіву.</p>
+  </div>
+</div>
+
+<form method="post" action="/settings" class="card form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+  <div class="form-grid">
+    <label class="field">
+      <span>Часова зона</span>
+      <input type="text" name="timezone" value="{{ values.timezone }}" list="timezone-options" autocomplete="off" spellcheck="false">
+      <datalist id="timezone-options">
+        {% for zone in timezone_options %}<option value="{{ zone }}"></option>{% endfor %}
+      </datalist>
+      <small>Назва IANA, наприклад <code>Europe/Kyiv</code>. Значення <code>system</code> використовує зону операційної системи. Зараз: {{ system_timezone }}.</small>
+    </label>
+
+    <label class="field">
+      <span>Автоочищення віддалених копій, днів</span>
+      <input type="number" name="auto_purge_days" value="{{ values.auto_purge_days }}" min="0" max="3650" step="1" inputmode="numeric">
+      <small>Листи, яких уже немає на IMAP-сервері, автоматично видаляються з локального архіву після вказаної кількості днів. <code>0</code> — не очищати автоматично.</small>
+    </label>
+  </div>
+
+  <p class="hint">Поточний час у вибраній зоні: <strong>{{ current_time }}</strong>. У базі дати зберігаються в UTC, а показ і журнали використовують вибрану зону.</p>
+
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Зберегти</button>
+  </div>
+</form>
+
+<section class="card">
+  <div class="card-head">
+    <h2>Локальне очищення</h2>
+  </div>
+  <p class="muted">Керування локальними копіями доступне на сторінці кожного акаунта: можна видалити лише копії, яких немає на сервері, або весь локальний архів, щоб завантажити пошту заново.</p>
+  <p class="muted small">Фонові процеси не опитують базу щохвилини. Планувальник прокидається за розкладом синхронізації, після завершення завдання або після зміни налаштувань, тому в простої застосунок не створює постійного дискового навантаження.</p>
+</section>
+{% endblock %}

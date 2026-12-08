@@ -11,6 +11,14 @@ from app.db import Database
 from app.repository import Repository
 from app.security import CredentialCipher
 from app.storage import Storage
+from app.utils import set_display_timezone
+
+
+@pytest.fixture(autouse=True)
+def reset_display_timezone():
+    set_display_timezone("system")
+    yield
+    set_display_timezone("system")
 
 
 def make_settings(tmp_path) -> Settings:
@@ -77,6 +85,53 @@ def create_account(
     )
     storage.ensure_account(account_id, name, email)
     return account_id
+
+
+def add_local_message(
+    repo: Repository,
+    storage: Storage,
+    account_id: int,
+    folder_id: int,
+    *,
+    uid: int,
+    subject: str = "Test subject",
+    remote_deleted: bool = False,
+    remote_deleted_at: str | None = None,
+) -> int:
+    from app.mime import parse_message
+
+    raw = raw_message(subject=subject, message_id=f"<{uid}@example.com>")
+    parsed = parse_message(raw, INTERNAL_DATE)
+    local_id = f"local-{uid}"
+    storage_path = storage.write_message(
+        account_id,
+        ["INBOX"],
+        local_id,
+        raw,
+        {"flags": [], "sha256": parsed.sha256},
+    )
+    return repo.insert_message(
+        {
+            "local_id": local_id,
+            "account_id": account_id,
+            "folder_id": folder_id,
+            "uid": uid,
+            "uidvalidity": 111,
+            "message_id": parsed.message_id,
+            "subject": parsed.subject,
+            "from_addr": parsed.from_addr,
+            "to_addr": parsed.to_addr,
+            "cc_addr": parsed.cc_addr,
+            "date_utc": parsed.date_utc,
+            "internal_date": parsed.internal_date,
+            "size": parsed.size,
+            "flags": [],
+            "sha256": parsed.sha256,
+            "storage_path": storage_path,
+            "remote_deleted": remote_deleted,
+            "remote_deleted_at": remote_deleted_at,
+        }
+    )
 
 
 def raw_message(

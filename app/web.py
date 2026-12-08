@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import urllib.parse
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -10,12 +11,23 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.templating import Jinja2Templates
 
 from .imap_conn import test_connection
+from .maintenance import purge_messages
 from .mime import extract_text_preview
 from .repository import Repository
 from .security import csrf_matches, new_csrf_token, verify_admin_password
 from .storage import filename_for_subject
 from .sync_utils import friendly_imap_error
-from .utils import format_dt, human_size, truncate
+from .utils import (
+    format_dt,
+    get_display_timezone,
+    human_size,
+    is_valid_timezone,
+    parse_int,
+    set_display_timezone,
+    system_timezone_label,
+    timezone_choices,
+    truncate,
+)
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
@@ -185,6 +197,59 @@ def dashboard(request: Request):
         stats=stats,
         auth_configured=bool(settings.admin_password),
     )
+
+
+# ----------------------------------------------------------------------
+# Settings
+# ----------------------------------------------------------------------
+@router.get("/settings", response_class=HTMLResponse, name="settings")
+def settings_page(request: Request):
+    repo = get_repo(request)
+    values = repo.get_settings()
+    return render(
+        request,
+        "settings.html",
+        values=values,
+        timezone_options=timezone_choices(),
+        system_timezone=system_timezone_label(),
+        current_time=datetime.now(get_display_timezone()).strftime(
+            "%d.%m.%Y %H:%M:%S %Z"
+        ),
+    )
+
+
+@router.post("/settings", name="settings_save")
+def settings_save(
+    request: Request,
+    timezone: str = Form("system"),
+    auto_purge_days: str = Form("30"),
+    csrf_token: str = Form(""),
+):
+    verify_csrf(request, csrf_token)
+    repo = get_repo(request)
+    timezone = timezone.strip() or "system"
+    if not is_valid_timezone(timezone):
+        flash(
+            request,
+            f"Невідома часова зона «{timezone}». Використовуйте назву IANA, наприклад Europe/Kyiv.",
+            "error",
+        )
+        return RedirectResponse("/settings", status_code=303)
+
+    raw_days = auto_purge_days.strip()
+    if not raw_days.isdigit():
+        flash(request, "Термін автоочищення має бути цілим числом від 0 до 3650.", "error")
+        return RedirectResponse("/settings", status_code=303)
+    days = parse_int(raw_days, 0)
+    if days < 0 or days > 3650:
+        flash(request, "Термін автоочищення має бути від 0 до 3650 днів.", "error")
+        return RedirectResponse("/settings", status_code=303)
+
+    repo.update_settings({"timezone": timezone, "auto_purge_days": str(days)})
+    set_display_timezone(timezone)
+    get_manager(request).request_purge()
+    flash(request, "Налаштування збережено.", "success")
+    return RedirectResponse("/settings", status_code=303)
 
 
 # ----------------------------------------------------------------------
@@ -370,6 +435,7 @@ def account_create(
     payload["password_enc"] = cipher.encrypt(password)
     account_id = repo.create_account(payload)
     storage.ensure_account(account_id, payload["name"], payload["email"])
+    get_manager(request).wake_scheduler()
     flash(
         request,
         "Акаунт додано. Тепер можна перевірити з'єднання або запустити синхронізацію.",
@@ -391,15 +457,20 @@ def account_detail(request: Request, account_id: int):
         folder["message_count"] = info.get("message_count", 0)
         folder["total_size"] = info.get("total_size", 0)
         folder["deleted_count"] = info.get("deleted_count", 0)
+        folder["deleted_size"] = info.get("deleted_size", 0)
     jobs = repo.list_account_jobs(account_id, 10)
     manager = get_manager(request)
+    sync_running = manager.is_sync_running(account_id)
+    export_running = manager.is_export_running(account_id)
     return render(
         request,
         "account_detail.html",
         account=account,
         folders=folders,
         jobs=jobs,
-        sync_running=manager.is_sync_running(account_id),
+        stats=repo.account_message_stats(account_id),
+        sync_running=sync_running,
+        account_busy=sync_running or export_running,
     )
 
 
@@ -483,6 +554,7 @@ def account_update(
         payload["password_enc"] = cipher.encrypt(password)
     repo.update_account(account_id, payload)
     storage.ensure_account(account_id, payload["name"], payload["email"])
+    get_manager(request).wake_scheduler()
     flash(request, "Налаштування акаунта збережено.", "success")
     return RedirectResponse(f"/accounts/{account_id}", status_code=303)
 
@@ -550,8 +622,61 @@ def account_delete(request: Request, account_id: int, csrf_token: str = Form("")
         flash(request, f"Не вдалося видалити локальний архів: {exc}", "error")
         return RedirectResponse(f"/accounts/{account_id}", status_code=303)
     repo.delete_account(account_id)
+    manager.wake_scheduler()
     flash(request, f"Акаунт «{account['name']}» видалено разом з локальним архівом.", "success")
     return RedirectResponse("/accounts", status_code=303)
+
+
+def _purge_account(
+    request: Request,
+    account_id: int,
+    *,
+    remote_deleted_only: bool,
+) -> RedirectResponse:
+    repo = get_repo(request)
+    storage = get_storage(request)
+    account = repo.get_account(account_id)
+    if not account:
+        raise HTTPException(status_code=404, detail="Акаунт не знайдено")
+    manager = get_manager(request)
+    if manager.is_sync_running(account_id) or manager.is_export_running(account_id):
+        flash(
+            request,
+            "Не можна очищати архів, поки для акаунта виконується синхронізація або експорт.",
+            "error",
+        )
+        return RedirectResponse(f"/accounts/{account_id}", status_code=303)
+    result = purge_messages(
+        repo,
+        storage,
+        account_id,
+        remote_deleted_only=remote_deleted_only,
+    )
+    target = "віддалені копії" if remote_deleted_only else "усі локальні листи"
+    text = f"Видалено {target}: {result.messages} (обсяг {human_size(result.size)})."
+    if result.failed_files:
+        text += f" Не вдалося видалити файлів: {result.failed_files}."
+    if not remote_deleted_only and result.messages:
+        text += " Запустіть синхронізацію, щоб завантажити пошту з сервера заново."
+    flash(request, text, "success" if not result.failed_files else "warning")
+    return RedirectResponse(f"/accounts/{account_id}", status_code=303)
+
+
+@router.post(
+    "/accounts/{account_id}/purge/remote-deleted",
+    name="purge_remote_deleted",
+)
+def purge_remote_deleted(
+    request: Request, account_id: int, csrf_token: str = Form("")
+):
+    verify_csrf(request, csrf_token)
+    return _purge_account(request, account_id, remote_deleted_only=True)
+
+
+@router.post("/accounts/{account_id}/purge/all", name="purge_all")
+def purge_all(request: Request, account_id: int, csrf_token: str = Form("")):
+    verify_csrf(request, csrf_token)
+    return _purge_account(request, account_id, remote_deleted_only=False)
 
 
 # ----------------------------------------------------------------------
@@ -578,6 +703,7 @@ def browse(
         folder["message_count"] = info.get("message_count", 0)
         folder["total_size"] = info.get("total_size", 0)
         folder["deleted_count"] = info.get("deleted_count", 0)
+        folder["deleted_size"] = info.get("deleted_size", 0)
         total_in_account += folder["message_count"]
 
     selected_folder = None
@@ -693,6 +819,7 @@ def exports_page(
             folder["message_count"] = info.get("message_count", 0)
             folder["total_size"] = info.get("total_size", 0)
             folder["deleted_count"] = info.get("deleted_count", 0)
+            folder["deleted_size"] = info.get("deleted_size", 0)
     return render(
         request,
         "export.html",

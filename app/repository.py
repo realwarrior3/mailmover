@@ -5,7 +5,13 @@ import uuid
 from typing import Any, Iterable, Iterator
 
 from .db import Database
-from .utils import iso_now
+from .utils import iso_now, log_timestamp
+
+DEFAULT_SETTINGS = {
+    "timezone": "system",
+    "auto_purge_days": "30",
+}
+SETTINGS_KEYS = {"timezone", "auto_purge_days"}
 
 
 def _json_list(value: str | None) -> list[Any]:
@@ -171,10 +177,69 @@ class Repository:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def list_scheduled_accounts(self) -> list[dict[str, Any]]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, name, last_sync_at, sync_interval_minutes
+                  FROM accounts
+                 WHERE sync_enabled = 1 AND sync_interval_minutes > 0
+                 ORDER BY id
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_account_ids(self) -> list[int]:
+        with self.db.connect() as conn:
+            rows = conn.execute("SELECT id FROM accounts ORDER BY id").fetchall()
+        return [int(row["id"]) for row in rows]
+
     def count_accounts(self) -> int:
         with self.db.connect() as conn:
             row = conn.execute("SELECT COUNT(*) AS n FROM accounts").fetchone()
         return int(row["n"] if row else 0)
+
+    # ------------------------------------------------------------------
+    # Runtime settings
+    # ------------------------------------------------------------------
+    def get_settings(self) -> dict[str, str]:
+        data = dict(DEFAULT_SETTINGS)
+        with self.db.connect() as conn:
+            rows = conn.execute("SELECT key, value FROM settings").fetchall()
+        for row in rows:
+            key = str(row["key"])
+            if key in SETTINGS_KEYS:
+                data[key] = str(row["value"])
+        return data
+
+    def get_setting(self, key: str, default: str | None = None) -> str | None:
+        if key not in SETTINGS_KEYS:
+            return default
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM settings WHERE key = ?", (key,)
+            ).fetchone()
+        if row is not None:
+            return str(row["value"])
+        return DEFAULT_SETTINGS.get(key, default)
+
+    def update_settings(self, values: dict[str, Any]) -> None:
+        fields = {key: value for key, value in values.items() if key in SETTINGS_KEYS}
+        if not fields:
+            return
+        now = iso_now()
+        with self.db.connect() as conn:
+            for key, value in fields.items():
+                conn.execute(
+                    """
+                    INSERT INTO settings (key, value, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value = excluded.value,
+                        updated_at = excluded.updated_at
+                    """,
+                    (key, str(value), now),
+                )
 
     # ------------------------------------------------------------------
     # Folders
@@ -297,7 +362,9 @@ class Repository:
                 """
                 SELECT folder_id, COUNT(*) AS message_count,
                        COALESCE(SUM(size), 0) AS total_size,
-                       SUM(CASE WHEN remote_deleted = 1 THEN 1 ELSE 0 END) AS deleted_count
+                       SUM(CASE WHEN remote_deleted = 1 THEN 1 ELSE 0 END) AS deleted_count,
+                       COALESCE(SUM(CASE WHEN remote_deleted = 1 THEN size ELSE 0 END), 0)
+                           AS deleted_size
                   FROM messages
                  WHERE account_id = ?
                  GROUP BY folder_id
@@ -309,8 +376,30 @@ class Repository:
                 "message_count": int(row["message_count"]),
                 "total_size": int(row["total_size"]),
                 "deleted_count": int(row["deleted_count"] or 0),
+                "deleted_size": int(row["deleted_size"] or 0),
             }
             for row in rows
+        }
+
+    def account_message_stats(self, account_id: int) -> dict[str, int]:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS message_count,
+                       COALESCE(SUM(size), 0) AS total_size,
+                       SUM(CASE WHEN remote_deleted = 1 THEN 1 ELSE 0 END) AS deleted_count,
+                       COALESCE(SUM(CASE WHEN remote_deleted = 1 THEN size ELSE 0 END), 0)
+                           AS deleted_size
+                  FROM messages
+                 WHERE account_id = ?
+                """,
+                (account_id,),
+            ).fetchone()
+        return {
+            "message_count": int(row["message_count"] if row else 0),
+            "total_size": int(row["total_size"] if row else 0),
+            "deleted_count": int((row["deleted_count"] or 0) if row else 0),
+            "deleted_size": int((row["deleted_size"] or 0) if row else 0),
         }
 
     @staticmethod
@@ -362,6 +451,10 @@ class Repository:
 
     def insert_message(self, values: dict[str, Any]) -> int:
         now = iso_now()
+        remote_deleted = bool(values.get("remote_deleted", False))
+        remote_deleted_at = values.get("remote_deleted_at")
+        if remote_deleted and not remote_deleted_at:
+            remote_deleted_at = now
         payload = {
             "local_id": values.get("local_id") or uuid.uuid4().hex,
             "account_id": values["account_id"],
@@ -379,7 +472,8 @@ class Repository:
             "flags": json.dumps(values.get("flags", []), ensure_ascii=False),
             "sha256": values["sha256"],
             "storage_path": values["storage_path"],
-            "remote_deleted": int(bool(values.get("remote_deleted", False))),
+            "remote_deleted": int(remote_deleted),
+            "remote_deleted_at": remote_deleted_at,
             "created_at": now,
             "updated_at": now,
         }
@@ -415,7 +509,9 @@ class Repository:
         if "flags" in values:
             fields["flags"] = json.dumps(values["flags"], ensure_ascii=False)
         if "remote_deleted" in fields:
-            fields["remote_deleted"] = int(bool(fields["remote_deleted"]))
+            deleted = bool(fields["remote_deleted"])
+            fields["remote_deleted"] = int(deleted)
+            fields["remote_deleted_at"] = iso_now() if deleted else None
         if not fields:
             return
         fields["updated_at"] = iso_now()
@@ -434,11 +530,21 @@ class Repository:
             )
 
     def set_message_remote_deleted(self, message_id: int, deleted: bool) -> None:
+        now = iso_now()
         with self.db.connect() as conn:
-            conn.execute(
-                "UPDATE messages SET remote_deleted = ?, updated_at = ? WHERE id = ?",
-                (int(deleted), iso_now(), message_id),
-            )
+            if deleted:
+                conn.execute(
+                    "UPDATE messages SET remote_deleted = 1, "
+                    "remote_deleted_at = COALESCE(remote_deleted_at, ?), "
+                    "updated_at = ? WHERE id = ?",
+                    (now, now, message_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE messages SET remote_deleted = 0, remote_deleted_at = NULL, "
+                    "updated_at = ? WHERE id = ?",
+                    (now, message_id),
+                )
 
     def list_messages(
         self,
@@ -616,6 +722,51 @@ class Repository:
             int(row["total_size"] if row else 0),
         )
 
+    def list_messages_for_purge(
+        self,
+        account_id: int,
+        *,
+        folder_id: int | None = None,
+        remote_deleted_only: bool = False,
+        deleted_before: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where = ["account_id = ?"]
+        params: list[Any] = [account_id]
+        if folder_id is not None:
+            where.append("folder_id = ?")
+            params.append(int(folder_id))
+        if remote_deleted_only:
+            where.append("remote_deleted = 1")
+        if deleted_before:
+            where.append("remote_deleted_at IS NOT NULL AND remote_deleted_at <= ?")
+            params.append(deleted_before)
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT id, storage_path, size, remote_deleted_at
+                  FROM messages
+                 WHERE {' AND '.join(where)}
+                 ORDER BY id
+                """,
+                params,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def delete_messages(self, message_ids: Iterable[int]) -> int:
+        values = sorted({int(value) for value in message_ids})
+        if not values:
+            return 0
+        deleted = 0
+        with self.db.connect() as conn:
+            for start in range(0, len(values), 500):
+                chunk = values[start : start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                cursor = conn.execute(
+                    f"DELETE FROM messages WHERE id IN ({placeholders})", chunk
+                )
+                deleted += int(cursor.rowcount or 0)
+        return deleted
+
     @staticmethod
     def _message(row: Any) -> dict[str, Any] | None:
         if not row:
@@ -745,8 +896,7 @@ class Repository:
             conn.execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id = ?", params)
 
     def append_job_log(self, job_id: str, line: str) -> None:
-        now = iso_now()
-        entry = f"[{now}] {line.rstrip()}\n"
+        entry = f"[{log_timestamp()}] {line.rstrip()}\n"
         with self.db.connect() as conn:
             conn.execute(
                 "UPDATE jobs SET log = substr(COALESCE(log, '') || ?, -200000) WHERE id = ?",
@@ -793,7 +943,7 @@ class Repository:
                        log = substr(COALESCE(log, '') || ?, -200000)
                  WHERE status IN ('queued', 'running')
                 """,
-                (iso_now(), f"[{iso_now()}] ERROR: Перервано під час зупинки сервера\n"),
+                (iso_now(), f"[{log_timestamp()}] ERROR: Перервано під час зупинки сервера\n"),
             )
             conn.execute(
                 "UPDATE accounts SET status = 'error', last_error = ?, updated_at = ? "

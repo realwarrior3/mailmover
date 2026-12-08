@@ -20,6 +20,7 @@
       <a href="/accounts" class="{% if current_path.startswith('/accounts') %}active{% endif %}">Акаунти</a>
       <a href="/exports" class="{% if current_path.startswith('/exports') %}active{% endif %}">Експорт</a>
       <a href="/jobs" class="{% if current_path.startswith('/jobs') %}active{% endif %}">Завдання</a>
+      <a href="/settings" class="{% if current_path.startswith('/settings') %}active{% endif %}">Налаштування</a>
     </nav>
     <form method="post" action="/logout" class="logout-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

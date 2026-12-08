@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS messages (
     sha256 TEXT NOT NULL,
     storage_path TEXT NOT NULL,
     remote_deleted INTEGER NOT NULL DEFAULT 0,
+    remote_deleted_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(folder_id, uidvalidity, uid)
@@ -123,6 +124,12 @@ CREATE TABLE IF NOT EXISTS export_map (
 
 CREATE INDEX IF NOT EXISTS idx_export_map_target
     ON export_map(target_account_id, target_folder);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -156,19 +163,37 @@ class Database:
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     @staticmethod
-    def _migrate(conn: sqlite3.Connection) -> None:
-        # Databases created before v2 do not have folders.parent_id.
-        columns = {
+    def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+        return {
             str(row["name"]) if isinstance(row, sqlite3.Row) else str(row[1])
-            for row in conn.execute("PRAGMA table_info(folders)").fetchall()
+            for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
         }
-        if "parent_id" not in columns:
+
+    @classmethod
+    def _migrate(cls, conn: sqlite3.Connection) -> None:
+        # Databases created before v2 do not have folders.parent_id.
+        folder_columns = cls._columns(conn, "folders")
+        if "parent_id" not in folder_columns:
             conn.execute(
                 "ALTER TABLE folders ADD COLUMN parent_id INTEGER "
                 "REFERENCES folders(id) ON DELETE SET NULL"
             )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_id)"
+        )
+
+        # Databases created before v3 do not track when a message disappeared
+        # from the server.  Without that timestamp auto-purge has no baseline.
+        message_columns = cls._columns(conn, "messages")
+        if "remote_deleted_at" not in message_columns:
+            conn.execute("ALTER TABLE messages ADD COLUMN remote_deleted_at TEXT")
+            conn.execute(
+                "UPDATE messages SET remote_deleted_at = COALESCE(updated_at, created_at) "
+                "WHERE remote_deleted = 1 AND remote_deleted_at IS NULL"
+            )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_messages_remote_deleted "
+            "ON messages(remote_deleted, remote_deleted_at)"
         )
 
     def check(self) -> bool:

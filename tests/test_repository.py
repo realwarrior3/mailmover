@@ -7,7 +7,7 @@ import pytest
 from app.repository import Repository
 from app.security import CredentialCipher
 
-from .conftest import create_account, raw_message
+from .conftest import add_local_message, create_account, raw_message
 
 
 def test_account_crud_and_secret_storage(repo, storage, cipher):
@@ -229,3 +229,49 @@ def test_list_messages_query_escapes_wildcards(repo, storage, cipher):
     assert subjects("100%") == ["100% готово"]
     assert subjects("a_b") == ["a_b"]
     assert subjects("100") == ["100 готово", "100% готово"]
+
+
+def test_runtime_settings_defaults_and_update(repo):
+    assert repo.get_settings() == {"timezone": "system", "auto_purge_days": "30"}
+    assert repo.get_setting("timezone") == "system"
+    assert repo.get_setting("unknown", "fallback") == "fallback"
+
+    repo.update_settings({"timezone": "UTC", "auto_purge_days": 7, "ignored": "x"})
+    assert repo.get_settings() == {"timezone": "UTC", "auto_purge_days": "7"}
+    assert repo.get_setting("auto_purge_days") == "7"
+
+
+def test_remote_deleted_timestamp_is_set_and_cleared(repo, storage, cipher):
+    account_id = create_account(repo, storage, cipher)
+    folder_id = repo.upsert_folder(
+        account_id,
+        remote_name="INBOX",
+        name="INBOX",
+        path_parts=["INBOX"],
+        delimiter="/",
+        flags=[],
+        special_use=None,
+        selectable=True,
+        parent_id=None,
+        storage_path=storage.folder_rel_path(account_id, ["INBOX"]),
+    )
+    message_id = add_local_message(
+        repo, storage, account_id, folder_id, uid=1, subject="Timestamp"
+    )
+
+    message = repo.get_message(account_id, message_id)
+    assert message["remote_deleted_at"] is None
+
+    repo.set_message_remote_deleted(message_id, True)
+    message = repo.get_message(account_id, message_id)
+    assert message["remote_deleted"] is True
+    assert message["remote_deleted_at"]
+
+    first_timestamp = message["remote_deleted_at"]
+    repo.set_message_remote_deleted(message_id, True)
+    assert repo.get_message(account_id, message_id)["remote_deleted_at"] == first_timestamp
+
+    repo.set_message_remote_deleted(message_id, False)
+    message = repo.get_message(account_id, message_id)
+    assert message["remote_deleted"] is False
+    assert message["remote_deleted_at"] is None

@@ -31,7 +31,7 @@
     </form>
     <form method="post" action="/accounts/{{ account.id }}/delete" data-confirm="Видалити акаунт «{{ account.name }}» разом з усім локальним архівом? Цю дію неможливо скасувати.">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn btn-danger btn-small" {% if sync_running %}disabled{% endif %}>Видалити</button>
+      <button type="submit" class="btn btn-danger btn-small" {% if account_busy %}disabled{% endif %}>Видалити</button>
     </form>
   </div>
 </div>
@@ -42,6 +42,31 @@
 {% if not account.verify_tls %}
   <div class="flash flash-warning">Увімкнено ігнорування помилок TLS. З'єднання вразливе до підміни сервера.</div>
 {% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>Локальне очищення</h2>
+    <span class="muted small">На IMAP-сервері нічого не змінюється</span>
+  </div>
+  <div class="purge-grid">
+    <div class="purge-item">
+      <h3>Листи, яких немає на сервері</h3>
+      <p class="muted small">Локальні копії, позначені як <code>remote_deleted</code>: {{ stats.deleted_count }} · {{ stats.deleted_size|size }}.</p>
+      <form method="post" action="/accounts/{{ account.id }}/purge/remote-deleted" data-confirm="Видалити з локального архіву всі листи, яких уже немає на сервері? Файли .eml буде стерто без можливості відновлення.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-small" {% if not stats.deleted_count or account_busy %}disabled{% endif %}>Видалити віддалені копії</button>
+      </form>
+    </div>
+    <div class="purge-item">
+      <h3>Усі локальні листи</h3>
+      <p class="muted small">Повне очищення архіву акаунта: {{ stats.message_count }} · {{ stats.total_size|size }}. Після цього можна синхронізувати акаунт заново.</p>
+      <form method="post" action="/accounts/{{ account.id }}/purge/all" data-confirm="Видалити ВСІ локальні листи цього акаунта? Локальний архів буде очищено, на сервері нічого не зміниться. Цю дію неможливо скасувати.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-danger btn-small" {% if not stats.message_count or account_busy %}disabled{% endif %}>Видалити всі локальні листи</button>
+      </form>
+    </div>
+  </div>
+</section>
 
 <section class="card">
   <div class="card-head">
@@ -65,7 +90,7 @@
                 {% if folder.special_use %}<span class="badge badge-muted">{{ folder.special_use }}</span>{% endif %}
               </div>
             </td>
-            <td>{{ folder.message_count }}{% if folder.deleted_count %} <span class="muted small">(віддал. {{ folder.deleted_count }})</span>{% endif %}</td>
+            <td>{{ folder.message_count }}{% if folder.deleted_count %} <span class="muted small">(віддал. {{ folder.deleted_count }} · {{ folder.deleted_size|size }})</span>{% endif %}</td>
             <td class="muted">{{ folder.total_size|size }}</td>
             <td class="mono small">{{ folder.uidvalidity if folder.uidvalidity is not none else '—' }}</td>
             <td class="muted small">{{ folder.last_synced_at|dt }}</td>

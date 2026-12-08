@@ -249,3 +249,100 @@ def test_browse_message_and_download_pages(client, repo, storage, cipher):
     response = client.get(f"/exports?source_account_id={account_id}")
     assert response.status_code == 200
     assert "INBOX" in response.text
+
+
+def test_settings_page_saves_timezone_and_purge_days(client, repo):
+    login(client)
+    page = client.get("/settings")
+    assert page.status_code == 200
+    assert "Часова зона" in page.text
+
+    token = extract_csrf(page.text)
+    response = client.post(
+        "/settings",
+        data={"csrf_token": token, "timezone": "UTC", "auto_purge_days": "7"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert repo.get_settings() == {"timezone": "UTC", "auto_purge_days": "7"}
+
+    page = client.get("/settings")
+    assert 'value="UTC"' in page.text
+
+    token = extract_csrf(page.text)
+    response = client.post(
+        "/settings",
+        data={"csrf_token": token, "timezone": "Nope/Nope", "auto_purge_days": "7"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert repo.get_setting("timezone") == "UTC"
+
+    token = extract_csrf(client.get("/settings").text)
+    response = client.post(
+        "/settings",
+        data={"csrf_token": token, "timezone": "UTC", "auto_purge_days": "not-a-number"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert repo.get_setting("auto_purge_days") == "7"
+
+
+def test_purge_routes_remove_local_messages(client, repo, storage, cipher):
+    from .conftest import add_local_message, create_account
+
+    account_id = create_account(repo, storage, cipher)
+    folder_id = repo.upsert_folder(
+        account_id,
+        remote_name="INBOX",
+        name="INBOX",
+        path_parts=["INBOX"],
+        delimiter="/",
+        flags=[],
+        special_use=None,
+        selectable=True,
+        parent_id=None,
+        storage_path=storage.folder_rel_path(account_id, ["INBOX"]),
+    )
+    remote_deleted = add_local_message(
+        repo,
+        storage,
+        account_id,
+        folder_id,
+        uid=1,
+        subject="Віддалений",
+        remote_deleted=True,
+        remote_deleted_at="2024-01-01T00:00:00+00:00",
+    )
+    active = add_local_message(
+        repo, storage, account_id, folder_id, uid=2, subject="Активний"
+    )
+    remote_path = storage.resolve(
+        repo.get_message(account_id, remote_deleted)["storage_path"]
+    )
+    active_path = storage.resolve(repo.get_message(account_id, active)["storage_path"])
+
+    login(client)
+    detail = client.get(f"/accounts/{account_id}")
+    token = extract_csrf(detail.text)
+    response = client.post(
+        f"/accounts/{account_id}/purge/remote-deleted",
+        data={"csrf_token": token},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert not remote_path.exists()
+    assert repo.get_message(account_id, remote_deleted) is None
+    assert active_path.exists()
+    assert repo.get_message(account_id, active) is not None
+
+    detail = client.get(f"/accounts/{account_id}")
+    token = extract_csrf(detail.text)
+    response = client.post(
+        f"/accounts/{account_id}/purge/all",
+        data={"csrf_token": token},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert not active_path.exists()
+    assert repo.total_messages()[0] == 0

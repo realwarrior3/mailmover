@@ -3,15 +3,18 @@ from __future__ import annotations
 import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from typing import Any, Iterable
 
 from .config import Settings
 from .export_service import ExportService
 from .imap_conn import imap_session
+from .maintenance import auto_purge_expired
 from .repository import Repository
 from .security import CredentialCipher
 from .storage import Storage
 from .sync_service import SyncService
+from .utils import parse_int, parse_iso, utcnow
 
 
 class JobManager:
@@ -42,8 +45,10 @@ class JobManager:
         self._running_sync: set[int] = set()
         self._running_exports: set[tuple[int, int]] = set()
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._scheduler_thread: threading.Thread | None = None
         self._started = False
+        self._last_purge: datetime | None = None
 
     def start(self) -> None:
         if self._started:
@@ -63,9 +68,22 @@ class JobManager:
 
     def shutdown(self) -> None:
         self._stop.set()
+        self._wake.set()
         self.executor.shutdown(wait=False, cancel_futures=True)
         if self._scheduler_thread and self._scheduler_thread.is_alive():
             self._scheduler_thread.join(timeout=2)
+
+    def wake_scheduler(self) -> None:
+        """Ask the scheduler to recompute its next deadline.
+
+        Called after account/settings changes and when a job finishes, so the
+        scheduler can sleep without periodically polling SQLite.
+        """
+        self._wake.set()
+
+    def request_purge(self) -> None:
+        self._last_purge = None
+        self._wake.set()
 
     def is_sync_running(self, account_id: int) -> bool:
         with self._lock:
@@ -206,6 +224,7 @@ class JobManager:
         finally:
             with self._lock:
                 self._running_sync.discard(account_id)
+            self._wake.set()
 
     def _run_export(
         self,
@@ -249,17 +268,93 @@ class JobManager:
                 self._running_exports.discard(
                     (int(source_account_id), int(target_account_id))
                 )
+            self._wake.set()
 
     def _scheduler_loop(self) -> None:
         if self._stop.wait(5):
             return
         while not self._stop.is_set():
             try:
-                for account in self.repo.accounts_due_for_sync():
-                    if self._stop.is_set():
-                        break
-                    self.start_sync(int(account["id"]), trigger="schedule")
+                timeout = self._scheduler_pass()
             except Exception:
                 print("[mailmover] Scheduler error:\n" + traceback.format_exc())
-            if self._stop.wait(60):
+                timeout = 60.0
+            if self._stop.is_set():
                 break
+            self._wake.wait(timeout)
+            self._wake.clear()
+
+    def _scheduler_pass(self) -> float | None:
+        """Run due maintenance/syncs and return seconds until the next wake.
+
+        ``None`` means "sleep until an external event calls wake_scheduler".
+        """
+        now = utcnow()
+        timeouts: list[float] = []
+
+        # Auto-purge is a daily maintenance task, not a polling loop.
+        purge_interval = timedelta(hours=24)
+        if self._last_purge is None or now - self._last_purge >= purge_interval:
+            self._run_auto_purge(now)
+            self._last_purge = now
+        if self._last_purge is not None:
+            next_purge = self._last_purge + purge_interval
+            timeouts.append(max(0.0, (next_purge - now).total_seconds()))
+
+        due_ids: list[int] = []
+        next_due: datetime | None = None
+        for account in self.repo.list_scheduled_accounts():
+            account_id = int(account["id"])
+            if self.is_sync_running(account_id):
+                continue
+            interval = int(account.get("sync_interval_minutes") or 0)
+            if interval <= 0:
+                continue
+            last_sync = parse_iso(account.get("last_sync_at"))
+            if last_sync is None:
+                due_ids.append(account_id)
+                continue
+            due_at = last_sync + timedelta(minutes=interval)
+            if due_at <= now:
+                due_ids.append(account_id)
+            elif next_due is None or due_at < next_due:
+                next_due = due_at
+
+        started = 0
+        for account_id in due_ids:
+            if self._stop.is_set():
+                break
+            if self.start_sync(account_id, trigger="schedule"):
+                started += 1
+
+        if started:
+            # Sync completion calls wake_scheduler(); this is only a safety net.
+            timeouts.append(300.0)
+        elif due_ids:
+            timeouts.append(60.0)
+        elif next_due is not None:
+            timeouts.append(max(0.0, (next_due - now).total_seconds()))
+
+        return min(timeouts) if timeouts else None
+
+    def _run_auto_purge(self, now: datetime) -> None:
+        days = parse_int(self.repo.get_setting("auto_purge_days"), 0)
+        if days <= 0:
+            return
+        with self._lock:
+            running = set(self._running_sync)
+            for source_id, target_id in self._running_exports:
+                running.add(source_id)
+                running.add(target_id)
+        result = auto_purge_expired(
+            self.repo,
+            self.storage,
+            days=days,
+            now=now,
+            skip_account_ids=running,
+        )
+        if result.messages:
+            print(
+                "[mailmover] Автоочищення: видалено локальних копій "
+                f"{result.messages}, обсяг {result.size} байт"
+            )

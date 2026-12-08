@@ -19,7 +19,14 @@ from app.mime import (
     parse_message,
 )
 from app.storage import Storage, StorageError, filename_for_subject, safe_component
-from app.utils import human_size, parse_iso, truncate
+from app.utils import (
+    format_dt,
+    human_size,
+    is_valid_timezone,
+    parse_iso,
+    set_display_timezone,
+    truncate,
+)
 
 from .conftest import INTERNAL_DATE, raw_message
 
@@ -159,3 +166,14 @@ def test_misc_helpers():
     assert parse_iso("not-a-date") is None
     assert filename_for_subject('bad<>:"/name').endswith(".eml")
     assert "/" not in filename_for_subject('bad<>:"/name')
+
+
+def test_display_timezone_validation_and_formatting():
+    assert is_valid_timezone("system") is True
+    assert is_valid_timezone("UTC") is True
+    assert is_valid_timezone("Not/AZone") is False
+
+    set_display_timezone("UTC")
+    assert format_dt("2024-01-01T12:00:00+00:00") == "01.01.2024 12:00"
+    assert format_dt(None) == "—"
+    set_display_timezone("system")

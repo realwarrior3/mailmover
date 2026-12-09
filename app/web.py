@@ -801,14 +801,16 @@ def message_download(request: Request, account_id: int, message_id: int):
 @router.get("/exports", response_class=HTMLResponse, name="exports")
 def exports_page(
     request: Request,
-    source_account_id: int | None = Query(None),
-    target_account_id: int | None = Query(None),
+    source_account_id: str | None = Query(None),
+    target_account_id: str | None = Query(None),
 ):
     repo = get_repo(request)
     accounts = repo.list_accounts()
-    source = repo.get_account(source_account_id) if source_account_id else None
-    target = repo.get_account(target_account_id) if target_account_id else None
-    if source_account_id == target_account_id:
+    source_id = parse_int(source_account_id, 0) if str(source_account_id or "").strip() else None
+    target_id = parse_int(target_account_id, 0) if str(target_account_id or "").strip() else None
+    source = repo.get_account(source_id) if source_id and source_id > 0 else None
+    target = repo.get_account(target_id) if target_id and target_id > 0 else None
+    if source_id and target_id and source_id == target_id:
         target = None
     folders: list[dict[str, Any]] = []
     if source:

@@ -971,18 +971,25 @@ class Repository:
     # ------------------------------------------------------------------
     # Export mapping
     # ------------------------------------------------------------------
-    def export_exists(
+    def get_export_record(
         self, source_message_id: int, target_account_id: int, target_folder: str
-    ) -> bool:
+    ) -> dict[str, Any] | None:
         with self.db.connect() as conn:
             row = conn.execute(
                 """
-                SELECT 1 FROM export_map
+                SELECT source_message_id, target_account_id, target_folder,
+                       target_uid, target_uidvalidity, append_response, created_at
+                  FROM export_map
                  WHERE source_message_id = ? AND target_account_id = ? AND target_folder = ?
                 """,
                 (source_message_id, target_account_id, target_folder),
             ).fetchone()
-        return row is not None
+        return dict(row) if row else None
+
+    def export_exists(
+        self, source_message_id: int, target_account_id: int, target_folder: str
+    ) -> bool:
+        return self.get_export_record(source_message_id, target_account_id, target_folder) is not None
 
     def record_export(
         self,

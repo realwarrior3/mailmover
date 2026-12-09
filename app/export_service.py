@@ -142,12 +142,21 @@ class ExportService:
                     target_folder = join_folder(folder_parts, target_delimiter)
                     progress_text = f"Експорт «{target_folder}»: {index}/{total}"
 
-                    if not force and self.repo.export_exists(
-                        int(message["id"]), target_account_id, target_folder
-                    ):
-                        stats.skipped += 1
-                        self.repo.advance_job_progress(job_id, 1, progress_text)
-                        continue
+                    if not force:
+                        record = self.repo.get_export_record(
+                            int(message["id"]), target_account_id, target_folder
+                        )
+                        if record and self._export_record_is_valid(
+                            client, target_folder, message, record, job_id
+                        ):
+                            stats.skipped += 1
+                            self.repo.advance_job_progress(job_id, 1, progress_text)
+                            continue
+                        if record:
+                            self._log(
+                                job_id,
+                                f"  Лист #{message['id']}: попередній запис експорту не підтверджено на цільовому сервері; експортуємо повторно",
+                            )
 
                     try:
                         created = self._ensure_target_folder(
@@ -217,6 +226,121 @@ class ExportService:
             self._log(job_id, f"ERROR: {message}")
             self.repo.finish_job(job_id, "error", message, error=message)
             return stats
+
+    def _export_record_is_valid(
+        self,
+        client: IMAPClient,
+        target_folder: str,
+        message: dict[str, Any],
+        record: dict[str, Any],
+        job_id: str,
+    ) -> bool:
+        """True only when the previously exported message is still present on target.
+
+        The old behavior trusted local export_map forever. That breaks when the
+        target mailbox was cleaned or the message was deleted there: the row
+        remained and re-export was skipped. Verify server state before skip.
+        """
+        target_uid = record.get("target_uid")
+        target_uidvalidity = record.get("target_uidvalidity")
+        message_id = str(message.get("message_id") or "").strip()
+
+        try:
+            if target_folder.upper() != "INBOX" and not client.folder_exists(target_folder):
+                return False
+            select = client.select_folder(target_folder, readonly=True)
+        except Exception as exc:
+            self._log(
+                job_id,
+                "  Не вдалося перевірити папку \""
+                + target_folder
+                + "\" на цільовому сервері: "
+                + friendly_imap_error(exc)
+                + "; пропускаю, щоб не створити дублікат (за потреби використайте \"Повторно експортувати\")",
+            )
+            return True
+
+        current_uidvalidity = select.get(b"UIDVALIDITY")
+        if current_uidvalidity is None:
+            current_uidvalidity = select.get("UIDVALIDITY")
+
+        if (
+            target_uid is not None
+            and target_uidvalidity is not None
+            and current_uidvalidity is not None
+        ):
+            try:
+                if int(current_uidvalidity) == int(target_uidvalidity):
+                    found = client.search(["UID", str(int(target_uid))])
+                    if any(int(uid) == int(target_uid) for uid in found):
+                        return True
+                    # UID known but not found in same UIDVALIDITY namespace.
+                    # If no Message-ID to cross-check, treat as absent.
+                    if not message_id:
+                        return False
+            except Exception as exc:
+                self._log(
+                    job_id,
+                    "  Не вдалося перевірити UID "
+                    + str(target_uid)
+                    + " у \""
+                    + target_folder
+                    + "\": "
+                    + friendly_imap_error(exc)
+                    + "; пропускаю, щоб не створити дублікат",
+                )
+                return True
+
+        if not message_id:
+            # No stable identity to confirm absence; avoid duplicates.
+            self._log(
+                job_id,
+                "  Лист #"
+                + str(message.get("id"))
+                + ": немає UID/Message-ID для перевірки наявності у \""
+                + target_folder
+                + "\"; пропускаю, щоб не створити дублікат",
+            )
+            return True
+
+        try:
+            found = client.search(["HEADER", "MESSAGE-ID", message_id])
+        except Exception:
+            # Fallback for servers without HEADER search support.
+            try:
+                uids = client.search("ALL")
+            except Exception as exc:
+                self._log(
+                    job_id,
+                    "  Не вдалося перевірити Message-ID у \""
+                    + target_folder
+                    + "\": "
+                    + friendly_imap_error(exc)
+                    + "; пропускаю, щоб не створити дублікат",
+                )
+                return True
+            needle = message_id.casefold().encode("utf-8", errors="ignore")
+            for start in range(0, len(uids), 200):
+                batch = uids[start : start + 200]
+                try:
+                    data = client.fetch(batch, ["BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]"])
+                except Exception as exc:
+                    self._log(
+                        job_id,
+                        "  Не вдалося прочитати заголовки у \""
+                        + target_folder
+                        + "\": "
+                        + friendly_imap_error(exc)
+                        + "; пропускаю, щоб не створити дублікат",
+                    )
+                    return True
+                for item in data.values():
+                    raw = item.get(b"BODY[HEADER.FIELDS (MESSAGE-ID)]") or item.get(b"BODY[]") or b""
+                    if isinstance(raw, bytes) and needle in raw.casefold():
+                        return True
+            return False
+
+        return len(found) > 0
 
     def _target_folders(self, client: IMAPClient) -> tuple[set[str], str | None]:
         folders = client.list_folders()

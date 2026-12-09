@@ -167,7 +167,8 @@ class FakeIMAP:
         *,
         uidvalidity: int = 111,
     ):
-        self._folders = folders
+        self._folders = list(folders)
+        # Keep references to the original folder dicts so tests can mutate them.
         self._messages = messages
         self._uidvalidities = {name: uidvalidity for name in messages}
         self._uidvalidities.setdefault("INBOX", uidvalidity)
@@ -177,13 +178,35 @@ class FakeIMAP:
     def list_folders(self):
         return list(self._folders)
 
+    def folder_exists(self, name: str) -> bool:
+        return any(self._decode_name(raw_name) == name for _flags, _delim, raw_name in self._folders)
+
     def select_folder(self, name: str, readonly: bool = False):
         self.selected = name
-        return {b"UIDVALIDITY": self._uidvalidities.get(name, 111)}
+        self._messages.setdefault(name, {})
+        self._uidvalidities.setdefault(name, 111)
+        return {b"UIDVALIDITY": self._uidvalidities[name]}
 
     def search(self, criteria):
-        assert criteria == "ALL"
-        return sorted(self._messages.get(self.selected or "", {}))
+        messages = self._messages.get(self.selected or "", {})
+        if criteria == "ALL":
+            return sorted(messages)
+        if isinstance(criteria, (list, tuple)):
+            parts = list(criteria)
+            if len(parts) == 2 and str(parts[0]).upper() == "UID":
+                wanted = int(parts[1])
+                return [wanted] if wanted in messages else []
+            if len(parts) == 3 and str(parts[0]).upper() == "HEADER":
+                field = str(parts[1]).upper()
+                needle = str(parts[2]).strip().casefold()
+                found = []
+                for uid, entry in sorted(messages.items()):
+                    raw = entry.get("raw", b"")
+                    if isinstance(raw, bytes) and field == "MESSAGE-ID":
+                        if needle.encode("utf-8", errors="ignore") in raw.lower():
+                            found.append(uid)
+                return found
+        raise AssertionError(f"unsupported search criteria: {criteria!r}")
 
     def fetch(self, uids, fields):
         self.fetches.append(list(uids))
@@ -204,8 +227,18 @@ class FakeIMAP:
                     data[b"INTERNALDATE"] = entry.get("internal_date", INTERNAL_DATE)
                 elif upper == "RFC822.SIZE":
                     data[b"RFC822.SIZE"] = len(entry["raw"])
+                elif upper.startswith("BODY.PEEK[HEADER.FIELDS") or upper.startswith("BODY[HEADER.FIELDS"):
+                    raw = entry.get("raw", b"")
+                    header = raw.split(b"\r\n\r\n", 1)[0] + b"\r\n\r\n" if isinstance(raw, bytes) else b""
+                    data[b"BODY[HEADER.FIELDS (MESSAGE-ID)]"] = header
             result[int(uid)] = data
         return result
+
+    @staticmethod
+    def _decode_name(value: Any) -> str:
+        if isinstance(value, bytes):
+            return value.decode("utf-8", errors="replace")
+        return str(value)
 
     def logout(self):
         pass
@@ -220,15 +253,15 @@ class FakeTargetIMAP(FakeIMAP):
         self.created: list[str] = []
         self.subscribed: list[str] = []
         self.appended: list[dict[str, Any]] = []
+        self.next_uid = 100
 
     def create_folder(self, name: str):
         if name in self.created:
             raise RuntimeError("already exists")
         self.created.append(name)
         self._folders.append(([b"\\HasNoChildren"], b"/", name.encode("utf-8")))
-
-    def folder_exists(self, name: str) -> bool:
-        return any(raw_name.decode("utf-8") == name for _flags, _delim, raw_name in self._folders)
+        self._messages.setdefault(name, {})
+        self._uidvalidities.setdefault(name, 9999)
 
     def subscribe_folder(self, name: str):
         self.subscribed.append(name)
@@ -237,7 +270,16 @@ class FakeTargetIMAP(FakeIMAP):
         self.appended.append(
             {"folder": folder, "raw": msg, "flags": list(flags), "msg_time": msg_time}
         )
-        return f"[APPENDUID 9999 {100 + len(self.appended)}]"
+        self._messages.setdefault(folder, {})
+        self.next_uid += 1
+        uid = self.next_uid
+        self._messages[folder][uid] = {
+            "raw": msg,
+            "flags": tuple(flags),
+            "internal_date": msg_time,
+        }
+        uidvalidity = self._uidvalidities.setdefault(folder, 9999)
+        return f"[APPENDUID {uidvalidity} {uid}]"
 
 
 @contextlib.contextmanager

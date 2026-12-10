@@ -42,7 +42,7 @@ ACCOUNT_STATUS = {
 JOB_STATUS = {
     "queued": "У черзі",
     "running": "Виконується",
-    "success": "Успішно",
+    "success": "Успіх",
     "partial": "Частково",
     "error": "Помилка",
     "cancelled": "Скасовано",
@@ -50,7 +50,7 @@ JOB_STATUS = {
 
 FLAG_LABELS = {
     "\\seen": "Прочитано",
-    "\\answered": "Відповідено",
+    "\\answered": "Відповідь",
     "\\flagged": "Позначено",
     "\\deleted": "Видалено",
     "\\draft": "Чернетка",
@@ -231,18 +231,18 @@ def settings_save(
     if not is_valid_timezone(timezone):
         flash(
             request,
-            f"Невідома часова зона «{timezone}». Використовуйте назву IANA, наприклад Europe/Kyiv.",
+            f"Невірний часовий пояс «{timezone}». Використовуйте назву IANA, наприклад Europe/Kyiv.",
             "error",
         )
         return RedirectResponse("/settings", status_code=303)
 
     raw_days = auto_purge_days.strip()
     if not raw_days.isdigit():
-        flash(request, "Термін автоочищення має бути цілим числом від 0 до 3650.", "error")
+        flash(request, "Кількість днів автоочищення має бути числом від 0 до 3650.", "error")
         return RedirectResponse("/settings", status_code=303)
     days = parse_int(raw_days, 0)
     if days < 0 or days > 3650:
-        flash(request, "Термін автоочищення має бути від 0 до 3650 днів.", "error")
+        flash(request, "Кількість днів автоочищення має бути від 0 до 3650 днів.", "error")
         return RedirectResponse("/settings", status_code=303)
 
     repo.update_settings({"timezone": timezone, "auto_purge_days": str(days)})
@@ -250,6 +250,7 @@ def settings_save(
     get_manager(request).request_purge()
     flash(request, "Налаштування збережено.", "success")
     return RedirectResponse("/settings", status_code=303)
+
 
 
 # ----------------------------------------------------------------------
@@ -697,14 +698,14 @@ def browse(
         raise HTTPException(status_code=404, detail="Акаунт не знайдено")
     folders = repo.list_folders(account_id)
     counts = repo.folder_counts(account_id)
-    total_in_account = 0
     for folder in folders:
         info = counts.get(int(folder["id"]), {})
         folder["message_count"] = info.get("message_count", 0)
         folder["total_size"] = info.get("total_size", 0)
         folder["deleted_count"] = info.get("deleted_count", 0)
         folder["deleted_size"] = info.get("deleted_size", 0)
-        total_in_account += folder["message_count"]
+    account_stats = repo.account_message_stats(account_id)
+    total_in_account = account_stats["message_count"]
 
     selected_folder = None
     if folder_id is not None:

@@ -546,6 +546,37 @@ class Repository:
                     (now, message_id),
                 )
 
+    def update_message_sync_state(
+        self, message_id: int, *, flags: list[str], remote_deleted: bool
+    ) -> None:
+        """Update flags and remote_deleted state in a single DB write."""
+        now = iso_now()
+        with self.db.connect() as conn:
+            if remote_deleted:
+                conn.execute(
+                    """
+                    UPDATE messages
+                       SET flags = ?,
+                           remote_deleted = 1,
+                           remote_deleted_at = COALESCE(remote_deleted_at, ?),
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (json.dumps(flags, ensure_ascii=False), now, now, message_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE messages
+                       SET flags = ?,
+                           remote_deleted = 0,
+                           remote_deleted_at = NULL,
+                           updated_at = ?
+                     WHERE id = ?
+                    """,
+                    (json.dumps(flags, ensure_ascii=False), now, message_id),
+                )
+
     def list_messages(
         self,
         account_id: int,

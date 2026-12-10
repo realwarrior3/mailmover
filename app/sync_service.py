@@ -362,8 +362,9 @@ class SyncService:
                 )
                 changed = remote_flags != row["flags"] or row["remote_deleted"]
                 if changed:
-                    self.repo.update_message_flags(int(row["id"]), remote_flags)
-                    self.repo.set_message_remote_deleted(int(row["id"]), False)
+                    self.repo.update_message_sync_state(
+                        int(row["id"]), flags=remote_flags, remote_deleted=False
+                    )
                     self.storage.update_message_sidecar(
                         row["storage_path"],
                         flags=remote_flags,

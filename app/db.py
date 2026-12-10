@@ -5,8 +5,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 3
-
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -51,6 +49,7 @@ CREATE TABLE IF NOT EXISTS folders (
 );
 
 CREATE INDEX IF NOT EXISTS idx_folders_account ON folders(account_id, remote_missing);
+CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_id);
 
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -87,6 +86,8 @@ CREATE INDEX IF NOT EXISTS idx_messages_folder_sha
     ON messages(folder_id, sha256);
 CREATE INDEX IF NOT EXISTS idx_messages_message_id
     ON messages(message_id);
+CREATE INDEX IF NOT EXISTS idx_messages_remote_deleted
+    ON messages(account_id, remote_deleted, remote_deleted_at);
 
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY,
@@ -154,47 +155,12 @@ class Database:
             conn.close()
 
     def initialize(self) -> None:
+        """Create the final schema for a fresh installation."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = NORMAL")
             conn.executescript(SCHEMA)
-            self._migrate(conn)
-            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-
-    @staticmethod
-    def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
-        return {
-            str(row["name"]) if isinstance(row, sqlite3.Row) else str(row[1])
-            for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
-        }
-
-    @classmethod
-    def _migrate(cls, conn: sqlite3.Connection) -> None:
-        # Databases created before v2 do not have folders.parent_id.
-        folder_columns = cls._columns(conn, "folders")
-        if "parent_id" not in folder_columns:
-            conn.execute(
-                "ALTER TABLE folders ADD COLUMN parent_id INTEGER "
-                "REFERENCES folders(id) ON DELETE SET NULL"
-            )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_id)"
-        )
-
-        # Databases created before v3 do not track when a message disappeared
-        # from the server.  Without that timestamp auto-purge has no baseline.
-        message_columns = cls._columns(conn, "messages")
-        if "remote_deleted_at" not in message_columns:
-            conn.execute("ALTER TABLE messages ADD COLUMN remote_deleted_at TEXT")
-            conn.execute(
-                "UPDATE messages SET remote_deleted_at = COALESCE(updated_at, created_at) "
-                "WHERE remote_deleted = 1 AND remote_deleted_at IS NULL"
-            )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_messages_remote_deleted "
-            "ON messages(remote_deleted, remote_deleted_at)"
-        )
 
     def check(self) -> bool:
         try:

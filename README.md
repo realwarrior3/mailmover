@@ -420,7 +420,7 @@ app/
   storage.py         .eml + JSON, безпечні шляхи
   mime.py            розбір листів, прапорці, текстовий preview
   repository.py      доступ до SQLite
-  db.py              схема та міграції
+  db.py              схема БД (створення для чистого встановлення)
   security.py        Fernet, пароль адміністратора, CSRF
   templates/         Jinja2-шаблони (українською)
   static/            CSS та JS

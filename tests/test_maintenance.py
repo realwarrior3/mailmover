@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from app.maintenance import auto_purge_expired, purge_messages
+from app.maintenance import auto_purge_expired, auto_purge_jobs, purge_messages
 
 from .conftest import add_local_message, create_account
 
@@ -121,3 +121,26 @@ def test_auto_purge_uses_configured_days_and_skips_accounts(repo, storage, ciphe
     assert repo.get_message(account_id, recent) is not None
 
     assert auto_purge_expired(repo, storage, days=0, now=now).messages == 0
+
+
+def test_auto_purge_jobs_removes_old_finished_only(repo):
+    now = datetime(2024, 6, 1, tzinfo=timezone.utc)
+    old_done = repo.create_job(kind="sync", account_id=1)
+    repo.finish_job(old_done["id"], status="done", log="ok")
+    old_failed = repo.create_job(kind="sync", account_id=1)
+    repo.finish_job(old_failed["id"], status="failed", error="x")
+    recent = repo.create_job(kind="export", account_id=1)
+    repo.finish_job(recent["id"], status="done", log="ok")
+    running = repo.create_job(kind="sync", account_id=1)
+    repo.update_job(running["id"], status="running", started_at=now.isoformat())
+
+    # Backdate old finished jobs.
+    with repo.db.connect() as conn:
+        conn.execute("UPDATE jobs SET finished_at=?, created_at=? WHERE id IN (?, ?)", ("2024-05-01T00:00:00+00:00", "2024-05-01T00:00:00+00:00", old_done["id"], old_failed["id"]))
+        conn.execute("UPDATE jobs SET finished_at=?, created_at=? WHERE id=?", ("2024-05-30T00:00:00+00:00", "2024-05-30T00:00:00+00:00", recent["id"]))
+
+    deleted = auto_purge_jobs(repo, days=7, now=now)
+    assert deleted == 2
+    remaining = {j["id"] for j in repo.list_jobs(50)}
+    assert remaining == {recent["id"], running["id"]}
+    assert auto_purge_jobs(repo, days=0, now=now) == 0

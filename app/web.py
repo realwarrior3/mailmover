@@ -223,6 +223,7 @@ def settings_save(
     request: Request,
     timezone: str = Form("system"),
     auto_purge_days: str = Form("30"),
+    job_log_retention_days: str = Form("30"),
     csrf_token: str = Form(""),
 ):
     verify_csrf(request, csrf_token)
@@ -245,10 +246,33 @@ def settings_save(
         flash(request, "Кількість днів автоочищення має бути від 0 до 3650 днів.", "error")
         return RedirectResponse("/settings", status_code=303)
 
-    repo.update_settings({"timezone": timezone, "auto_purge_days": str(days)})
+    raw_job_days = job_log_retention_days.strip()
+    if not raw_job_days.isdigit():
+        flash(request, "Кількість днів зберігання журналу завдань має бути числом від 0 до 3650.", "error")
+        return RedirectResponse("/settings", status_code=303)
+    job_days = parse_int(raw_job_days, 0)
+    if job_days < 0 or job_days > 3650:
+        flash(request, "Кількість днів зберігання журналу завдань має бути від 0 до 3650 днів.", "error")
+        return RedirectResponse("/settings", status_code=303)
+
+    repo.update_settings(
+        {
+            "timezone": timezone,
+            "auto_purge_days": str(days),
+            "job_log_retention_days": str(job_days),
+        }
+    )
     set_display_timezone(timezone)
+    deleted_jobs = 0
+    if job_days > 0:
+        from .maintenance import auto_purge_jobs
+
+        deleted_jobs = auto_purge_jobs(repo, days=job_days)
     get_manager(request).request_purge()
-    flash(request, "Налаштування збережено.", "success")
+    msg = "Налаштування збережено."
+    if deleted_jobs:
+        msg += f" Очищено записів журналу: {deleted_jobs}."
+    flash(request, msg, "success")
     return RedirectResponse("/settings", status_code=303)
 
 

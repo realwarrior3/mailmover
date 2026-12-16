@@ -98,3 +98,11 @@ def auto_purge_expired(
             )
         )
     return total
+
+
+def auto_purge_jobs(repo: Repository, *, days: int, now: datetime | None = None) -> int:
+    """Delete finished job records older than N days. 0 disables cleanup."""
+    if days <= 0:
+        return 0
+    cutoff = (now or utcnow()) - timedelta(days=days)
+    return repo.delete_jobs_older_than(cutoff.isoformat(timespec="seconds"))

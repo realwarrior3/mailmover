@@ -339,22 +339,27 @@ class JobManager:
 
     def _run_auto_purge(self, now: datetime) -> None:
         days = parse_int(self.repo.get_setting("auto_purge_days"), 0)
-        if days <= 0:
-            return
-        with self._lock:
-            running = set(self._running_sync)
-            for source_id, target_id in self._running_exports:
-                running.add(source_id)
-                running.add(target_id)
-        result = auto_purge_expired(
-            self.repo,
-            self.storage,
-            days=days,
-            now=now,
-            skip_account_ids=running,
-        )
-        if result.messages:
-            print(
-                "[mailmover] Автоочищення: видалено локальних копій "
-                f"{result.messages}, обсяг {result.size} байт"
+        if days > 0:
+            with self._lock:
+                running = set(self._running_sync)
+                for source_id, target_id in self._running_exports:
+                    running.add(source_id)
+                    running.add(target_id)
+            result = auto_purge_expired(
+                self.repo,
+                self.storage,
+                days=days,
+                now=now,
+                skip_account_ids=running,
             )
+            if result.messages:
+                print(
+                    "[mailmover] Автоочищення: видалено локальних копій "
+                    f"{result.messages}, обсяг {result.size} байт"
+                )
+
+        job_days = parse_int(self.repo.get_setting("job_log_retention_days"), 0)
+        if job_days > 0:
+            deleted_jobs = auto_purge_jobs(self.repo, days=job_days, now=now)
+            if deleted_jobs:
+                print(f"[mailmover] Автоочищення: видалено записів журналу завдань {deleted_jobs}")

@@ -5,7 +5,7 @@
   <div>
     <p class="eyebrow">Система</p>
     <h1>Налаштування</h1>
-    <p class="muted">Часова зона інтерфейсу та журналів, а також автоматичне очищення локального архіву.</p>
+    <p class="muted">Часовий пояс інтерфейсу та журналів, а також автоматичне очищення локальних копій.</p>
   </div>
 </div>
 
@@ -14,22 +14,28 @@
 
   <div class="form-grid">
     <label class="field">
-      <span>Часова зона</span>
+      <span>Часовий пояс</span>
       <input type="text" name="timezone" value="{{ values.timezone }}" list="timezone-options" autocomplete="off" spellcheck="false">
       <datalist id="timezone-options">
         {% for zone in timezone_options %}<option value="{{ zone }}"></option>{% endfor %}
       </datalist>
-      <small>Назва IANA, наприклад <code>Europe/Kyiv</code>. Значення <code>system</code> використовує зону операційної системи. Зараз: {{ system_timezone }}.</small>
+      <small>Назва IANA, наприклад <code>Europe/Kyiv</code>. Значення <code>system</code> використовує пояс операційної системи. Зараз: {{ system_timezone }}.</small>
     </label>
 
     <label class="field">
-      <span>Автоочищення віддалених копій, днів</span>
+      <span>Автоочищення видалених листів, днів</span>
       <input type="number" name="auto_purge_days" value="{{ values.auto_purge_days }}" min="0" max="3650" step="1" inputmode="numeric">
-      <small>Листи, яких уже немає на IMAP-сервері, автоматично видаляються з локального архіву після вказаної кількості днів. <code>0</code> — не очищати автоматично.</small>
+      <small>Листи, які після зникнення з IMAP-сервера позначені як <code>remote_deleted</code>, автоматично видаляються з локального сховища після вказаної кількості днів. <code>0</code> — не видаляти автоматично.</small>
+    </label>
+
+    <label class="field">
+      <span>Зберігати журнал завдань, днів</span>
+      <input type="number" name="job_log_retention_days" value="{{ values.job_log_retention_days }}" min="0" max="3650" step="1" inputmode="numeric">
+      <small>Завершені записи журналу синхронізацій/експортів старші за цю кількість днів видаляються автоматично. Активні завдання не чіпаються. <code>0</code> — зберігати без автоочищення.</small>
     </label>
   </div>
 
-  <p class="hint">Поточний час у вибраній зоні: <strong>{{ current_time }}</strong>. У базі дати зберігаються в UTC, а показ і журнали використовують вибрану зону.</p>
+  <p class="hint">Поточний час у вибраному поясі: <strong>{{ current_time }}</strong>. У базі дати зберігаються в UTC, але показ у інтерфейсі та журналі використовує цей пояс.</p>
 
   <div class="form-actions">
     <button type="submit" class="btn btn-primary">Зберегти</button>
@@ -40,7 +46,7 @@
   <div class="card-head">
     <h2>Локальне очищення</h2>
   </div>
-  <p class="muted">Керування локальними копіями доступне на сторінці кожного акаунта: можна видалити лише копії, яких немає на сервері, або весь локальний архів, щоб завантажити пошту заново.</p>
-  <p class="muted small">Фонові процеси не опитують базу щохвилини. Планувальник прокидається за розкладом синхронізації, після завершення завдання або після зміни налаштувань, тому в простої застосунок не створює постійного дискового навантаження.</p>
+  <p class="muted">Ручне очищення локальних копій доступне на сторінці окремого акаунта: можна видалити лише листи, які зникли з сервера, або повністю очистити локальне сховище, щоб синхронізувати листи заново.</p>
+  <p class="muted small">Журнал завдань — це лише записи про виконані дії. Його очищення не видаляє синхронізовані листи або локальні файли, а тільки прибирає старі записи з історії.</p>
 </section>
 {% endblock %}

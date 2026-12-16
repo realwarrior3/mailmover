@@ -10,8 +10,9 @@ from .utils import iso_now, log_timestamp
 DEFAULT_SETTINGS = {
     "timezone": "system",
     "auto_purge_days": "30",
+    "job_log_retention_days": "30",
 }
-SETTINGS_KEYS = {"timezone", "auto_purge_days"}
+SETTINGS_KEYS = {"timezone", "auto_purge_days", "job_log_retention_days"}
 
 
 def _json_list(value: str | None) -> list[Any]:
@@ -870,6 +871,18 @@ class Repository:
         with self.db.connect() as conn:
             row = conn.execute("SELECT COUNT(*) AS n FROM jobs").fetchone()
         return int(row["n"] if row else 0)
+
+    def delete_jobs_older_than(self, cutoff_iso: str) -> int:
+        with self.db.connect() as conn:
+            cursor = conn.execute(
+                """
+                DELETE FROM jobs
+                 WHERE status NOT IN ('queued', 'running')
+                   AND COALESCE(finished_at, created_at) < ?
+                """,
+                (cutoff_iso,),
+            )
+            return int(cursor.rowcount or 0)
 
     def update_job(self, job_id: str, values: dict[str, Any]) -> None:
         allowed = {

@@ -21,6 +21,8 @@
           <th>Акаунт</th>
           <th>Сервер</th>
           <th>Папки / листи</th>
+          <th>Розмір</th>
+          <th>Автооновлення</th>
           <th>Статус</th>
           <th>Остання синхронізація</th>
           <th></th>
@@ -38,6 +40,15 @@
             <div class="muted small">{{ account.ssl_mode }}{% if not account.verify_tls %} · без перевірки TLS{% endif %}</div>
           </td>
           <td>{{ account.folder_count }} / {{ account.message_count }}</td>
+          <td class="nowrap">{{ account.total_size|size }}</td>
+          <td>
+            {% if account.sync_enabled and account.sync_interval_minutes and account.sync_interval_minutes > 0 %}
+              <span class="badge status-ok" title="Автосинхронізація увімкнена">● Увімкнено</span>
+              <div class="muted small">кожні {{ account.sync_interval_minutes }} хв</div>
+            {% else %}
+              <span class="badge status-new" title="Автосинхронізація вимкнена">○ Вимкнено</span>
+            {% endif %}
+          </td>
           <td><span class="badge status-{{ account.status }}">{{ account.status|account_status }}</span></td>
           <td class="muted small">
             {% if account.last_sync_at %}{{ account.last_sync_at|dt }}{% else %}—{% endif %}
@@ -55,8 +66,8 @@
 </section>
 {% else %}
 <section class="card empty-state">
-  <h2>Архів порожній</h2>
-  <p>Додайте IMAP-акаунт, щоб почати синхронізацію листів у локальне сховище.</p>
+  <h2>Жодного акаунта</h2>
+  <p>Додайте IMAP-акаунт, щоб почати синхронізацію листів у локальний архів.</p>
   <a href="/accounts/new" class="btn btn-primary">Додати акаунт</a>
 </section>
 {% endif %}

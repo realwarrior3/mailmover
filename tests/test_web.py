@@ -255,16 +255,26 @@ def test_settings_page_saves_timezone_and_purge_days(client, repo):
     login(client)
     page = client.get("/settings")
     assert page.status_code == 200
-    assert "Часова зона" in page.text
+    assert "Часовий пояс" in page.text
+    assert "Зберігати журнал завдань, днів" in page.text
 
     token = extract_csrf(page.text)
     response = client.post(
         "/settings",
-        data={"csrf_token": token, "timezone": "UTC", "auto_purge_days": "7"},
+        data={
+            "csrf_token": token,
+            "timezone": "UTC",
+            "auto_purge_days": "7",
+            "job_log_retention_days": "14",
+        },
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert repo.get_settings() == {"timezone": "UTC", "auto_purge_days": "7"}
+    assert repo.get_settings() == {
+        "timezone": "UTC",
+        "auto_purge_days": "7",
+        "job_log_retention_days": "14",
+    }
 
     page = client.get("/settings")
     assert 'value="UTC"' in page.text
@@ -272,7 +282,12 @@ def test_settings_page_saves_timezone_and_purge_days(client, repo):
     token = extract_csrf(page.text)
     response = client.post(
         "/settings",
-        data={"csrf_token": token, "timezone": "Nope/Nope", "auto_purge_days": "7"},
+        data={
+            "csrf_token": token,
+            "timezone": "Nope/Nope",
+            "auto_purge_days": "7",
+            "job_log_retention_days": "14",
+        },
         follow_redirects=False,
     )
     assert response.status_code == 303
@@ -281,12 +296,30 @@ def test_settings_page_saves_timezone_and_purge_days(client, repo):
     token = extract_csrf(client.get("/settings").text)
     response = client.post(
         "/settings",
-        data={"csrf_token": token, "timezone": "UTC", "auto_purge_days": "not-a-number"},
+        data={
+            "csrf_token": token,
+            "timezone": "UTC",
+            "auto_purge_days": "not-a-number",
+            "job_log_retention_days": "14",
+        },
         follow_redirects=False,
     )
     assert response.status_code == 303
     assert repo.get_setting("auto_purge_days") == "7"
 
+    token = extract_csrf(client.get("/settings").text)
+    response = client.post(
+        "/settings",
+        data={
+            "csrf_token": token,
+            "timezone": "UTC",
+            "auto_purge_days": "7",
+            "job_log_retention_days": "not-a-number",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert repo.get_setting("job_log_retention_days") == "14"
 
 def test_purge_routes_remove_local_messages(client, repo, storage, cipher):
     from .conftest import add_local_message, create_account

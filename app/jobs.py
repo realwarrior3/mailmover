@@ -9,7 +9,7 @@ from typing import Any, Iterable
 from .config import Settings
 from .export_service import ExportService
 from .imap_conn import imap_session
-from .maintenance import auto_purge_expired
+from .maintenance import auto_purge_expired, auto_purge_jobs
 from .repository import Repository
 from .security import CredentialCipher
 from .storage import Storage

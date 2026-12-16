@@ -163,35 +163,26 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 дискового навантаження; записи з'являються лише під час реальних завдань,
 синхронізації та очищення.
 
-## systemd-сервіс (символьним посиланням)
+## systemd-сервіс (копією юніта)
 
-Юніт лежить у проєкті, а в systemd підключається посиланням:
+Юніт лежить у проєкті як приклад, а в systemd краще копіювати його окремим файлом (не символьним посиланням). Так локальні зміни на сервері (шляхи, користувач, змінні оточення тощо) не перезапишуть оригінальний приклад у репозиторії та не будуть випадково втрачені при оновленні з GitHub.
 
 ```bash
-sudo ln -sfn /opt/mailmover/deploy/mailmover.service \
-  /etc/systemd/system/mailmover.service
+sudo cp /opt/mailmover/deploy/mailmover.service /etc/systemd/system/mailmover.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now mailmover
 sudo systemctl status mailmover
 journalctl -u mailmover -f
 ```
 
-Еквівалентний варіант — `systemctl link`:
-
-```bash
-sudo systemctl link /opt/mailmover/deploy/mailmover.service
-sudo systemctl enable --now mailmover
-```
-
-Сервіс працює від користувача `mailmover`, читає `/opt/mailmover/.env`,
-використовує `/opt/mailmover/.venv` і має право запису лише в
-`/opt/mailmover/data`. Після зміни `deploy/mailmover.service` достатньо
-виконати:
+Після ручних змін у `/etc/systemd/system/mailmover.service` виконайте:
 
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl restart mailmover
 ```
+
+Якщо змінювали сам приклад у репозиторії — скопіюйте файл у `/etc/systemd/system/` ще раз.
 
 ## Nginx і HTTPS
 
@@ -336,7 +327,7 @@ data/
 
 - каталог `/opt/mailmover/data` (`.eml`, `.json`, SQLite, `secret.key`);
 - `/opt/mailmover/.env` або щонайменше `MAILMOVER_SECRET_KEY`;
-- конфігурація nginx і symlink на systemd-юніт.
+- конфігурація nginx і systemd-юніт у `/etc/systemd/system/` (копія, не symlink на файл з репозиторію).
 
 Приклад узгодженої копії SQLite без зупинки сервісу:
 

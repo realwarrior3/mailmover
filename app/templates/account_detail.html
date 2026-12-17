@@ -54,7 +54,7 @@
       <p class="muted small">Локальні копії, позначені як <code>remote_deleted</code>: {{ stats.deleted_count }} · {{ stats.deleted_size|size }}.</p>
       <form method="post" action="/accounts/{{ account.id }}/purge/remote-deleted" data-confirm="Видалити з локального архіву всі листи, яких уже немає на сервері? Файли .eml буде стерто без можливості відновлення.">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="btn btn-small" {% if not stats.deleted_count or account_busy %}disabled{% endif %}>Видалити віддалені копії</button>
+        <button type="submit" class="btn btn-small" {% if not stats.deleted_count or account_busy %}disabled{% endif %}>Видалити видалені копії</button>
       </form>
     </div>
     <div class="purge-item">

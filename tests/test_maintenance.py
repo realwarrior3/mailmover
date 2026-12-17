@@ -31,7 +31,7 @@ def test_purge_remote_deleted_before_cutoff_removes_files_only(repo, storage, ci
         account_id,
         folder_id,
         uid=1,
-        subject="Стара віддалена",
+        subject="Стара видалена на сервері",
         remote_deleted=True,
         remote_deleted_at="2024-01-01T00:00:00+00:00",
     )
@@ -41,7 +41,7 @@ def test_purge_remote_deleted_before_cutoff_removes_files_only(repo, storage, ci
         account_id,
         folder_id,
         uid=2,
-        subject="Нова віддалена",
+        subject="Нова видалена на сервері",
         remote_deleted=True,
         remote_deleted_at="2024-06-01T00:00:00+00:00",
     )

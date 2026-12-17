@@ -107,7 +107,7 @@ class SyncService:
                 message = (
                     f"Готово: папок {stats.folders}, нових листів {stats.messages_new}, "
                     f"оновлено {stats.messages_updated}, "
-                    f"позначено віддаленими {stats.messages_deleted}"
+                    f"позначено зниклими на сервері {stats.messages_deleted}"
                 )
             else:
                 message = (
@@ -285,7 +285,7 @@ class SyncService:
 
         remote_uids = sorted(int(uid) for uid in client.search("ALL"))
         self.repo.add_job_total(job_id, len(remote_uids))
-        self._log(job_id, f"  UIDVALIDITY={uidvalidity}, віддалених листів: {len(remote_uids)}")
+        self._log(job_id, f"  UIDVALIDITY={uidvalidity}, листів на сервері: {len(remote_uids)}")
 
         existing = self.repo.existing_messages_for_folder(folder_id)
         old_uidvalidity = folder.get("uidvalidity")
@@ -325,7 +325,7 @@ class SyncService:
         self._log(
             job_id,
             f"  Завершено: нових {stats['new']}, оновлено {stats['updated']}, "
-            f"віддалено {stats['deleted']}",
+            f"зниклих на сервері {stats['deleted']}",
         )
         return stats, processed
 

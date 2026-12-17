@@ -677,7 +677,7 @@ def _purge_account(
         account_id,
         remote_deleted_only=remote_deleted_only,
     )
-    target = "віддалені копії" if remote_deleted_only else "усі локальні листи"
+    target = "видалені копії" if remote_deleted_only else "усі локальні листи"
     text = f"Видалено {target}: {result.messages} (обсяг {human_size(result.size)})."
     if result.failed_files:
         text += f" Не вдалося видалити файлів: {result.failed_files}."

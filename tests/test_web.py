@@ -343,7 +343,7 @@ def test_purge_routes_remove_local_messages(client, repo, storage, cipher):
         account_id,
         folder_id,
         uid=1,
-        subject="Віддалений",
+        subject="Видалений на сервері",
         remote_deleted=True,
         remote_deleted_at="2024-01-01T00:00:00+00:00",
     )

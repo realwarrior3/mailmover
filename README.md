@@ -120,6 +120,8 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 | `MAILMOVER_IMAP_TIMEOUT` | `120` | Таймаут IMAP у секундах. |
 | `MAILMOVER_FETCH_BATCH` | `40` | Розмір пакета UID для `FETCH`. |
 | `MAILMOVER_PAGE_SIZE` | `50` | Листів на сторінку в UI. |
+| `MAILMOVER_LOG_LEVEL` | `info` | Рівень логів Uvicorn/застосунку: `critical`, `error`, `warning`, `info`, `debug`, `trace`. |
+| `MAILMOVER_ACCESS_LOG` | `1` | Писати access-log кожного HTTP-запиту (`GET /... 200`). `0` — вимкнути (залишаться лише помилки/службові повідомлення за рівнем `MAILMOVER_LOG_LEVEL`). |
 
 Якщо `MAILMOVER_SECRET_KEY` не заданий, застосунок створює `data/secret.key`.
 Не втрачайте цей файл: без нього збережені паролі акаунтів неможливо

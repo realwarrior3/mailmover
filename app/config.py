@@ -65,6 +65,8 @@ class Settings:
     imap_timeout: int = 120
     fetch_batch: int = 40
     page_size: int = 50
+    log_level: str = "info"
+    access_log: bool = True
     app_name: str = "MailMover"
     examples_dir: Path = field(default_factory=lambda: BASE_DIR / "examples")
 
@@ -93,6 +95,8 @@ class Settings:
             imap_timeout=max(10, _env_int("MAILMOVER_IMAP_TIMEOUT", 120)),
             fetch_batch=max(1, _env_int("MAILMOVER_FETCH_BATCH", 40)),
             page_size=max(10, _env_int("MAILMOVER_PAGE_SIZE", 50)),
+            log_level=os.getenv("MAILMOVER_LOG_LEVEL", "info").strip().lower() or "info",
+            access_log=_env_bool("MAILMOVER_ACCESS_LOG", True),
         )
 
     @property

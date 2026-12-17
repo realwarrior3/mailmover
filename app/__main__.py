@@ -12,7 +12,8 @@ def main() -> None:
         create_app(settings),
         host=settings.host,
         port=settings.port,
-        log_level="info",
+        log_level=settings.log_level,
+        access_log=settings.access_log,
         proxy_headers=True,
         forwarded_allow_ips="127.0.0.1",
     )

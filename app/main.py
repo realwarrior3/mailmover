@@ -4,7 +4,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -85,6 +85,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=503,
             headers={"Retry-After": "120", "Cache-Control": "no-store"},
         )
+        if request.url.path.startswith("/static/") or request.url.path == "/favicon.ico":
+            return await call_next(request)
         if jobs_manager is None:
             return await call_next(request)
         if not jobs_manager.begin_user_request():
@@ -118,6 +120,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     app.mount("/static", StaticFiles(directory=str(settings.static_dir)), name="static")
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return FileResponse(
+            settings.static_dir / "favicon.ico", media_type="image/x-icon"
+        )
+
     app.include_router(auth_router)
     app.include_router(router)
 

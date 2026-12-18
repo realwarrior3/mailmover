@@ -42,13 +42,17 @@ class JobManager:
             thread_name_prefix="mailmover-job",
         )
         self._lock = threading.Lock()
+        self._inflight_cond = threading.Condition(self._lock)
         self._running_sync: set[int] = set()
         self._running_exports: set[tuple[int, int]] = set()
+        self._inflight_requests = 0
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._scheduler_thread: threading.Thread | None = None
         self._started = False
         self._last_purge: datetime | None = None
+        self._maintenance_mode = False
+        self._last_vacuum: datetime | None = None
 
     def start(self) -> None:
         if self._started:
@@ -85,6 +89,55 @@ class JobManager:
         self._last_purge = None
         self._wake.set()
 
+    @property
+    def maintenance_mode(self) -> bool:
+        with self._inflight_cond:
+            return self._maintenance_mode
+
+    def begin_user_request(self) -> bool:
+        """Register a web request; returns False when maintenance blocks it."""
+        with self._inflight_cond:
+            if self._maintenance_mode:
+                return False
+            self._inflight_requests += 1
+            return True
+
+    def end_user_request(self) -> None:
+        with self._inflight_cond:
+            self._inflight_requests = max(0, self._inflight_requests - 1)
+            if self._inflight_requests == 0:
+                self._inflight_cond.notify_all()
+
+    def _begin_maintenance(self) -> None:
+        with self._inflight_cond:
+            self._maintenance_mode = True
+            self._inflight_cond.notify_all()
+
+    def _end_maintenance(self) -> None:
+        with self._inflight_cond:
+            self._maintenance_mode = False
+            self._inflight_cond.notify_all()
+
+    def _wait_for_quiescence(self, timeout: float = 1.0) -> bool:
+        with self._inflight_cond:
+            while not self._stop.is_set():
+                if (
+                    not self._running_sync
+                    and not self._running_exports
+                    and self._inflight_requests == 0
+                ):
+                    return True
+                self._inflight_cond.wait(timeout=timeout)
+            return (
+                not self._running_sync
+                and not self._running_exports
+                and self._inflight_requests == 0
+            )
+
+    def has_running_jobs(self) -> bool:
+        with self._inflight_cond:
+            return bool(self._running_sync or self._running_exports)
+
     def is_sync_running(self, account_id: int) -> bool:
         with self._lock:
             return int(account_id) in self._running_sync
@@ -99,6 +152,8 @@ class JobManager:
         if not account:
             return None
         with self._lock:
+            if self._maintenance_mode:
+                return None
             if account_id in self._running_sync:
                 return None
             self._running_sync.add(account_id)
@@ -140,6 +195,8 @@ class JobManager:
             return None
         key = (int(source_account_id), int(target_account_id))
         with self._lock:
+            if self._maintenance_mode:
+                return None
             if key in self._running_exports:
                 return None
             self._running_exports.add(key)
@@ -222,8 +279,9 @@ class JobManager:
             )
             self.repo.set_account_status(account_id, "error", str(exc), touch_sync=True)
         finally:
-            with self._lock:
+            with self._inflight_cond:
                 self._running_sync.discard(account_id)
+                self._inflight_cond.notify_all()
             self._wake.set()
 
     def _run_export(
@@ -264,10 +322,11 @@ class JobManager:
                 job_id, "error", "Непередбачена помилка експорту", error=str(exc)
             )
         finally:
-            with self._lock:
+            with self._inflight_cond:
                 self._running_exports.discard(
                     (int(source_account_id), int(target_account_id))
                 )
+                self._inflight_cond.notify_all()
             self._wake.set()
 
     def _scheduler_loop(self) -> None:
@@ -291,6 +350,25 @@ class JobManager:
         """
         now = utcnow()
         timeouts: list[float] = []
+
+        # Monthly VACUUM: full maintenance window (blocks UI/jobs).
+        # Run at most once per 30 days. If never run before, schedule first run
+        # 30 days from now (do not block a fresh/existing install on startup).
+        vacuum_interval = timedelta(days=30)
+        last_vacuum = parse_iso(self.repo.get_setting("last_vacuum_at"))
+        self._last_vacuum = last_vacuum
+        if last_vacuum is None:
+            self.repo.set_setting("last_vacuum_at", now.isoformat(timespec="seconds"))
+            last_vacuum = now
+            self._last_vacuum = last_vacuum
+        if now - last_vacuum >= vacuum_interval:
+            self._run_vacuum_maintenance(now)
+            now = utcnow()
+            last_vacuum = parse_iso(self.repo.get_setting("last_vacuum_at")) or self._last_vacuum
+            self._last_vacuum = last_vacuum
+        if last_vacuum is not None:
+            next_vacuum = last_vacuum + vacuum_interval
+            timeouts.append(max(0.0, (next_vacuum - now).total_seconds()))
 
         # Auto-purge is a daily maintenance task, not a polling loop.
         purge_interval = timedelta(hours=24)
@@ -363,3 +441,26 @@ class JobManager:
             deleted_jobs = auto_purge_jobs(self.repo, days=job_days, now=now)
             if deleted_jobs:
                 print(f"[mailmover] Автоочищення: видалено записів журналу завдань {deleted_jobs}")
+
+    def _run_vacuum_maintenance(self, now: datetime) -> None:
+        """Run SQLite VACUUM in an exclusive maintenance window.
+
+        Blocks new jobs/UI (maintenance mode) and waits for running jobs
+        and in-flight web requests before touching the DB.
+        """
+        print("[mailmover] Технічне обслуговування: очікування завершення активних завдань/запитів перед VACUUM...")
+        self._begin_maintenance()
+        try:
+            if not self._wait_for_quiescence(timeout=1.0):
+                return
+
+            print("[mailmover] Технічне обслуговування: виконується VACUUM SQLite (вебінтерфейс тимчасово заблоковано)...")
+            self.repo.db.vacuum()
+            self.repo.set_setting("last_vacuum_at", now.isoformat(timespec="seconds"))
+            self._last_vacuum = now
+            print("[mailmover] Технічне обслуговування: VACUUM завершено.")
+        except Exception:
+            print("[mailmover] Технічне обслуговування: помилка VACUUM:\n" + traceback.format_exc())
+        finally:
+            self._end_maintenance()
+            self._wake.set()

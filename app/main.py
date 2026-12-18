@@ -4,6 +4,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -65,6 +66,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         same_site="strict",
         https_only=settings.cookie_secure,
     )
+
+    @app.middleware("http")
+    async def maintenance_guard(request: Request, call_next):
+        jobs_manager = getattr(request.app.state, "jobs", None)
+        maintenance_page = HTMLResponse(
+            content=(
+                "<!doctype html><html lang='uk'><head><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                "<title>Технічне обслуговування</title>"
+                "<style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#e5e7eb;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:24px}.card{max-width:720px;background:#111827;border:1px solid #334155;border-radius:14px;padding:28px;box-shadow:0 10px 30px rgba(0,0,0,.35)}h1{margin:0 0 12px;font-size:28px}p{margin:0 0 10px;line-height:1.6;color:#cbd5e1}.muted{color:#94a3b8;font-size:14px}</style>"
+                "</head><body><div class='card'><h1>Технічне обслуговування</h1>"
+                "<p>MailMover тимчасово недоступний: виконується планове обслуговування бази даних (VACUUM SQLite).</p>"
+                "<p>Під час цієї процедури робота з проєктом заблокована, щоб уникнути пошкодження або конфліктів даних. Спробуйте оновити сторінку за кілька хвилин.</p>"
+                "<p class='muted'>Якщо це триває надто довго — перевірте журнал сервісу <code>journalctl -u mailmover -f</code>.</p>"
+                "</div></body></html>"
+            ),
+            status_code=503,
+            headers={"Retry-After": "120", "Cache-Control": "no-store"},
+        )
+        if jobs_manager is None:
+            return await call_next(request)
+        if not jobs_manager.begin_user_request():
+            return maintenance_page
+        try:
+            return await call_next(request)
+        finally:
+            jobs_manager.end_user_request()
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):

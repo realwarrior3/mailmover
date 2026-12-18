@@ -36,6 +36,7 @@
   </div>
 
   <p class="hint">Поточний час у вибраному поясі: <strong>{{ current_time }}</strong>. У базі дати зберігаються в UTC, але показ у інтерфейсі та журналі використовує цей пояс.</p>
+  <p class="hint">Останній плановий VACUUM SQLite: <strong>{% if last_vacuum_at %}{{ last_vacuum_at|dt }}{% else %}ще не виконувався{% endif %}</strong>. Планове обслуговування запускається автоматично раз на 30 днів (під час нього вебінтерфейс тимчасово недоступний).</p>
 
   <div class="form-actions">
     <button type="submit" class="btn btn-primary">Зберегти</button>

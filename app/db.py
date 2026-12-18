@@ -169,3 +169,19 @@ class Database:
             return True
         except sqlite3.Error:
             return False
+
+    def vacuum(self) -> None:
+        """Rebuild the main DB file to reclaim free pages.
+
+        Runs outside a transaction. Caller must ensure no other writes happen.
+        """
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.path), timeout=30)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 30000")
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("VACUUM")
+            conn.execute("PRAGMA optimize")
+        finally:
+            conn.close()

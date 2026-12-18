@@ -254,11 +254,19 @@ class SyncService:
         if raw_folders:
             for existing in self.repo.list_folders(account_id, include_missing=True):
                 if existing["remote_name"] not in seen_names:
-                    self.repo.mark_folder_missing(int(existing["id"]))
+                    folder_id = int(existing["id"])
+                    self.repo.mark_folder_missing(folder_id)
+                    marked = self.repo.mark_folder_messages_remote_deleted(folder_id)
+                    if marked:
+                        self._log(
+                            job_id,
+                            f"Папка зникла з IMAP: {existing['remote_name']} "
+                            f"(локальні копії позначено як видалені на сервері: {marked})",
+                        )
         else:
             self._log(
                 job_id,
-                "Сервер не повернув жодної папки; позначення відсутніх папок пропущено.",
+                "Сервер не повернув список папок; пропускаю позначення зниклих папок.",
             )
 
         self._log(job_id, f"Знайдено папок: {len(ordered)}")

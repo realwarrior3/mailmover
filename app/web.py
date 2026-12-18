@@ -206,6 +206,7 @@ def dashboard(request: Request):
 def settings_page(request: Request):
     repo = get_repo(request)
     values = repo.get_settings()
+    last_vacuum_at = repo.get_setting("last_vacuum_at", "")
     return render(
         request,
         "settings.html",
@@ -215,6 +216,7 @@ def settings_page(request: Request):
         current_time=datetime.now(get_display_timezone()).strftime(
             "%d.%m.%Y %H:%M:%S %Z"
         ),
+        last_vacuum_at=last_vacuum_at,
     )
 
 

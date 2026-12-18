@@ -344,6 +344,26 @@ class Repository:
                 (iso_now(), folder_id),
             )
 
+    def mark_folder_messages_remote_deleted(self, folder_id: int) -> int:
+        """Mark all non-deleted messages in a folder as remote_deleted.
+
+        Used when a folder disappears from IMAP so the regular
+        auto_purge_days policy can clean the local copies up later.
+        """
+        now = iso_now()
+        with self.db.connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE messages
+                   SET remote_deleted = 1,
+                       remote_deleted_at = COALESCE(remote_deleted_at, ?),
+                       updated_at = ?
+                 WHERE folder_id = ? AND remote_deleted = 0
+                """,
+                (now, now, int(folder_id)),
+            )
+            return int(cursor.rowcount or 0)
+
     def update_folder_sync_state(
         self,
         folder_id: int,

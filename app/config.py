@@ -63,6 +63,7 @@ class Settings:
     scheduler_enabled: bool = True
     job_workers: int = 2
     imap_timeout: int = 120
+    connect_timeout: int = 15
     fetch_batch: int = 40
     page_size: int = 50
     log_level: str = "info"
@@ -93,6 +94,7 @@ class Settings:
             scheduler_enabled=_env_bool("MAILMOVER_SCHEDULER", True),
             job_workers=max(1, _env_int("MAILMOVER_JOB_WORKERS", 2)),
             imap_timeout=max(10, _env_int("MAILMOVER_IMAP_TIMEOUT", 120)),
+            connect_timeout=max(3, _env_int("MAILMOVER_CONNECT_TIMEOUT", 15)),
             fetch_batch=max(1, _env_int("MAILMOVER_FETCH_BATCH", 40)),
             page_size=max(10, _env_int("MAILMOVER_PAGE_SIZE", 50)),
             log_level=os.getenv("MAILMOVER_LOG_LEVEL", "info").strip().lower() or "info",

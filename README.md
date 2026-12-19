@@ -117,7 +117,8 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 | `MAILMOVER_SESSION_MAX_AGE` | `43200` | Час життя сесії в секундах. |
 | `MAILMOVER_SCHEDULER` | `1` | Увімкнути планувальник. |
 | `MAILMOVER_JOB_WORKERS` | `2` | Кількість фонових потоків. |
-| `MAILMOVER_IMAP_TIMEOUT` | `120` | Таймаут IMAP у секундах. |
+| `MAILMOVER_IMAP_TIMEOUT` | `120` | Таймаут IMAP-операцій (FETCH/SEARCH) у секундах. |
+| `MAILMOVER_CONNECT_TIMEOUT` | `15` | Таймаут DNS + TCP + TLS + логіну при підключенні до IMAP. |
 | `MAILMOVER_FETCH_BATCH` | `40` | Розмір пакета UID для `FETCH`. |
 | `MAILMOVER_PAGE_SIZE` | `50` | Листів на сторінку в UI. |
 | `MAILMOVER_LOG_LEVEL` | `info` | Рівень логів Uvicorn/застосунку: `critical`, `error`, `warning`, `info`, `debug`, `trace`. |

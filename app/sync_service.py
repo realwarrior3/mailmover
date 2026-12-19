@@ -614,17 +614,27 @@ class SyncService:
                 for uid, data in client.fetch(uids, fields).items()
             }
         except Exception as exc:
+            conn_problem = isinstance(exc, (TimeoutError, ConnectionError, EOFError, OSError))
             self._log(
                 job_id,
-                f"  Пакетне читання {len(uids)} листів не вдалося ({friendly_imap_error(exc)}); "
-                "пробую по одному",
+                f"  Пакет з {len(uids)} листів не вдалося отримати ({friendly_imap_error(exc)}); "
+                + ("зупиняю пакет через проблему зі з'єднанням." if conn_problem else "пробую по одному."),
             )
+            if conn_problem:
+                raise
         result: dict[int, dict[Any, Any]] = {}
         for uid in uids:
+            self._check_cancel(job_id)
             try:
                 response = client.fetch([uid], fields)
             except Exception as exc:
                 self._log(job_id, f"  UID {uid}: помилка читання: {friendly_imap_error(exc)}")
+                if isinstance(exc, (TimeoutError, ConnectionError, EOFError, OSError)):
+                    self._log(
+                        job_id,
+                        "  З'єднання з IMAP нестабільне або перерване; зупиняю спроби для цього пакета.",
+                    )
+                    raise
                 continue
             if response:
                 first = next(iter(response.values()))

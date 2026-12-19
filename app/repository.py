@@ -11,8 +11,9 @@ DEFAULT_SETTINGS = {
     "timezone": "system",
     "auto_purge_days": "30",
     "job_log_retention_days": "30",
+    "last_vacuum_at": "",
 }
-SETTINGS_KEYS = {"timezone", "auto_purge_days", "job_log_retention_days"}
+SETTINGS_KEYS = {"timezone", "auto_purge_days", "job_log_retention_days", "last_vacuum_at"}
 
 
 def _json_list(value: str | None) -> list[Any]:
@@ -241,6 +242,9 @@ class Repository:
                     """,
                     (key, str(value), now),
                 )
+
+    def set_setting(self, key: str, value: Any) -> None:
+        self.update_settings({key: value})
 
     # ------------------------------------------------------------------
     # Folders

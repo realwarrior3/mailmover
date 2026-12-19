@@ -101,6 +101,9 @@ class SyncService:
                         stats.errors.append(f"{folder['remote_name']}: {text}")
                         self._log(job_id, f"ПОМИЛКА у папці «{folder['remote_name']}»: {text}")
                         self._log(job_id, traceback.format_exc())
+                        if isinstance(exc, (TimeoutError, ConnectionError, EOFError, OSError)):
+                            self._log(job_id, "З'єднання з IMAP втрачено; припиняю синхронізацію акаунта.")
+                            raise
 
             status = stats.status
             if not stats.errors:

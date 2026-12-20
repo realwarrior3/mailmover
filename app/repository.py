@@ -1018,6 +1018,11 @@ class Repository:
                 "WHERE status = 'syncing'",
                 ("Синхронізацію перервано під час зупинки сервера", iso_now()),
             )
+            conn.execute(
+                "UPDATE accounts SET status = 'error', last_error = ?, updated_at = ? "
+                "WHERE status = 'checking'",
+                ("Перевірку з'єднання перервано під час зупинки сервера", iso_now()),
+            )
             return int(cursor.rowcount or 0)
 
     @staticmethod

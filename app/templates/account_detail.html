@@ -18,12 +18,13 @@
   <div class="toolbar-status">
     <span class="badge status-{{ account.status }}">{{ account.status|account_status }}</span>
     {% if account.last_sync_at %}<span class="muted small">Остання синхронізація: {{ account.last_sync_at|dt }}</span>{% endif %}
-    {% if sync_running %}<span class="badge job-running">Виконується</span>{% endif %}
+    {% if sync_running %}<span class="badge job-running">Синхронізація...</span>{% endif %}
+    {% if check_running %}<span class="badge status-syncing">Перевірка з'єднання...</span>{% endif %}
   </div>
   <div class="toolbar-actions">
     <form method="post" action="/accounts/{{ account.id }}/test">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn btn-small">Перевірити з'єднання</button>
+      <button type="submit" class="btn btn-small" {% if check_running or sync_running %}disabled{% endif %}>{% if check_running %}Перевірка...{% else %}Перевірити з'єднання{% endif %}</button>
     </form>
     <form method="post" action="/accounts/{{ account.id }}/sync">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

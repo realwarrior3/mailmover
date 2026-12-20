@@ -331,7 +331,7 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent-soft) 34%, transpar
 .badge-flag { background: var(--surface-2); }
 .status-ok, .job-success { color: var(--success); background: var(--success-soft); border-color: transparent; }
 .status-error, .job-error { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
-.status-partial, .job-partial, .status-syncing, .job-running { color: var(--warning); background: var(--warning-soft); border-color: transparent; }
+.status-partial, .job-partial, .status-syncing, .status-checking, .job-running { color: var(--warning); background: var(--warning-soft); border-color: transparent; }
 .status-new, .job-queued, .job-cancelled { color: var(--muted); background: var(--bg-soft); border-color: transparent; }
 
 /* Account page */

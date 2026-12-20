@@ -35,6 +35,7 @@ ACCOUNT_STATUS = {
     "new": "Новий",
     "ok": "OK",
     "syncing": "Синхронізація",
+    "checking": "Перевірка...",
     "partial": "Частково",
     "error": "Помилка",
 }
@@ -497,7 +498,8 @@ def account_detail(request: Request, account_id: int):
         jobs=jobs,
         stats=repo.account_message_stats(account_id),
         sync_running=sync_running,
-        account_busy=sync_running or export_running,
+        check_running=manager.is_check_running(account_id),
+        account_busy=sync_running or manager.is_check_running(account_id) or export_running,
     )
 
 
@@ -593,23 +595,15 @@ def account_test(request: Request, account_id: int, csrf_token: str = Form("")):
     account = repo.get_account(account_id)
     if not account:
         raise HTTPException(status_code=404, detail="Акаунт не знайдено")
-    settings = get_settings(request)
-    cipher = request.app.state.cipher
-    try:
-        password = cipher.decrypt(account["password_enc"])
-        info = test_connection(account, password, settings)
-        repo.set_account_status(account_id, "ok", None)
-        flash(
-            request,
-            f"З'єднання успішне. Доступних папок: {info['folder_count']}.",
-            "success",
-        )
-    except Exception as exc:
-        message = friendly_imap_error(exc)
-        repo.set_account_status(account_id, "error", message)
-        flash(request, f"Помилка з'єднання: {message}", "error")
+    manager = get_manager(request)
+    if manager.is_sync_running(account_id):
+        flash(request, "Спочатку дочекайтеся завершення синхронізації.", "error")
+        return RedirectResponse(f"/accounts/{account_id}", status_code=303)
+    if not manager.start_test(account_id):
+        flash(request, "Перевірка вже виконується або сервіс зайнятий.", "error")
+        return RedirectResponse(f"/accounts/{account_id}", status_code=303)
+    flash(request, "Перевірку з'єднання запущено у фоні. Оновіть сторінку за кілька секунд.", "success")
     return RedirectResponse(f"/accounts/{account_id}", status_code=303)
-
 
 @router.post("/accounts/{account_id}/sync", name="account_sync")
 def account_sync(request: Request, account_id: int, csrf_token: str = Form("")):

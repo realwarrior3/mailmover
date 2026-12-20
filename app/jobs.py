@@ -8,12 +8,13 @@ from typing import Any, Iterable
 
 from .config import Settings
 from .export_service import ExportService
-from .imap_conn import imap_session
+from .imap_conn import imap_session, test_connection
 from .maintenance import auto_purge_expired, auto_purge_jobs
 from .repository import Repository
 from .security import CredentialCipher
 from .storage import Storage
 from .sync_service import SyncService
+from .sync_utils import friendly_imap_error
 from .utils import parse_int, parse_iso, utcnow
 
 
@@ -45,6 +46,7 @@ class JobManager:
         self._inflight_cond = threading.Condition(self._lock)
         self._running_sync: set[int] = set()
         self._running_exports: set[tuple[int, int]] = set()
+        self._running_checks: set[int] = set()
         self._inflight_requests = 0
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -124,6 +126,7 @@ class JobManager:
                 if (
                     not self._running_sync
                     and not self._running_exports
+                    and not self._running_checks
                     and self._inflight_requests == 0
                 ):
                     return True
@@ -131,21 +134,78 @@ class JobManager:
             return (
                 not self._running_sync
                 and not self._running_exports
+                and not self._running_checks
                 and self._inflight_requests == 0
             )
 
     def has_running_jobs(self) -> bool:
         with self._inflight_cond:
-            return bool(self._running_sync or self._running_exports)
+            return bool(self._running_sync or self._running_exports or self._running_checks)
 
     def is_sync_running(self, account_id: int) -> bool:
         with self._lock:
             return int(account_id) in self._running_sync
 
+    def is_check_running(self, account_id: int) -> bool:
+        with self._lock:
+            return int(account_id) in self._running_checks
+
     def is_export_running(self, account_id: int) -> bool:
         account_id = int(account_id)
         with self._lock:
             return any(account_id in pair for pair in self._running_exports)
+
+    def start_test(self, account_id: int) -> bool:
+        account = self.repo.get_account(account_id)
+        if not account:
+            return False
+        with self._lock:
+            if self._maintenance_mode:
+                return False
+            if account_id in self._running_sync or account_id in self._running_checks:
+                return False
+            self._running_checks.add(account_id)
+        try:
+            self.repo.set_account_status(account_id, "checking", None)
+        except Exception:
+            with self._inflight_cond:
+                self._running_checks.discard(account_id)
+                self._inflight_cond.notify_all()
+            raise
+        try:
+            self.executor.submit(self._run_test, account_id)
+        except Exception as exc:
+            with self._inflight_cond:
+                self._running_checks.discard(account_id)
+                self._inflight_cond.notify_all()
+            self.repo.set_account_status(account_id, "error", str(exc))
+            return False
+        return True
+
+    def _run_test(self, account_id: int) -> None:
+        try:
+            account = self.repo.get_account(account_id)
+            if not account:
+                return
+            password = self.cipher.decrypt(account["password_enc"])
+            info = test_connection(account, password, self.settings)
+            folder_count = info.get("folder_count")
+            self.repo.set_account_status(account_id, "ok", None)
+            print(
+                f"[mailmover] Перевірка з'єднання OK: {account['name']} (папок: {folder_count})"
+            )
+        except Exception as exc:
+            message = friendly_imap_error(exc)
+            try:
+                self.repo.set_account_status(account_id, "error", message)
+            except Exception:
+                pass
+            print(f"[mailmover] Перевірка з'єднання: помилка: {message}")
+        finally:
+            with self._inflight_cond:
+                self._running_checks.discard(int(account_id))
+                self._inflight_cond.notify_all()
+
 
     def start_sync(self, account_id: int, trigger: str = "manual") -> str | None:
         account = self.repo.get_account(account_id)
@@ -154,7 +214,7 @@ class JobManager:
         with self._lock:
             if self._maintenance_mode:
                 return None
-            if account_id in self._running_sync:
+            if account_id in self._running_sync or account_id in self._running_checks:
                 return None
             self._running_sync.add(account_id)
         try:

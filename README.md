@@ -82,6 +82,8 @@ sudo chown root:mailmover .env
 sudo chmod 0640 .env
 ```
 
+Єдиний шаблон конфігурації — `deploy/mailmover.env.example`.
+
 Мінімально заповніть у `/opt/mailmover/.env`:
 
 ```ini
@@ -104,6 +106,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 ## Конфігурація
 
 Усі параметри читаються з `.env` у корені проєкту або зі змінних середовища.
+Шаблон для створення `.env` лежить у `deploy/mailmover.env.example`.
 
 | Змінна | Типове значення | Призначення |
 | --- | --- | --- |
@@ -443,7 +446,6 @@ deploy/
   mailmover.env.example
   nginx-mailmover.conf
 tests/
-.env.example         шаблон конфігурації для розробки
 requirements.txt
 requirements-dev.txt
 ```

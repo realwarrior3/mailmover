@@ -116,9 +116,17 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 | `MAILMOVER_COOKIE_SECURE` | `0` | `1` для HTTPS-only cookie (рекомендовано за nginx). |
 | `MAILMOVER_SESSION_MAX_AGE` | `43200` | Час життя сесії в секундах. |
 | `MAILMOVER_SCHEDULER` | `1` | Увімкнути планувальник. |
-| `MAILMOVER_JOB_WORKERS` | `2` | Кількість фонових потоків. |
+| `MAILMOVER_JOB_WORKERS` | `2` | Кількість фонових потоків (не для IMAP-задач у штатному режимі). |
+| `MAILMOVER_JOB_SUBPROCESS` | `1` | Виконувати `sync/export/test` в окремому процесі на кожну задачу. `0` — лише для діагностики. |
 | `MAILMOVER_IMAP_TIMEOUT` | `120` | Таймаут IMAP-операцій (FETCH/SEARCH) у секундах. |
 | `MAILMOVER_CONNECT_TIMEOUT` | `15` | Таймаут DNS + TCP + TLS + логіну при підключенні до IMAP. |
+| `MAILMOVER_TEST_TIMEOUT_SECONDS` | `90` | Жорсткий ліміт часу для перевірки з'єднання. |
+| `MAILMOVER_SYNC_TIMEOUT_MINUTES` | `120` | Жорсткий ліміт часу для синхронізації. |
+| `MAILMOVER_EXPORT_TIMEOUT_MINUTES` | `120` | Жорсткий ліміт часу для експорту. |
+| `MAILMOVER_JOB_CANCEL_GRACE_SECONDS` | `15` | Час на кооперативне скасування перед SIGTERM/SIGKILL. |
+| `MAILMOVER_HEARTBEAT_INTERVAL_SECONDS` | `15` | Як часто worker пише heartbeat у `jobs.details`. |
+| `MAILMOVER_HEARTBEAT_STALE_SECONDS` | `120` | Після якої відсутності heartbeat задачу вважають завислою. |
+| `MAILMOVER_WATCHDOG_POLL_SECONDS` | `2` | Період перевірки процесів наглядачем. |
 | `MAILMOVER_FETCH_BATCH` | `40` | Розмір пакета UID для `FETCH`. |
 | `MAILMOVER_PAGE_SIZE` | `50` | Листів на сторінку в UI. |
 | `MAILMOVER_LOG_LEVEL` | `info` | Рівень логів Uvicorn/застосунку: `critical`, `error`, `warning`, `info`, `debug`, `trace`. |
@@ -129,8 +137,20 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 розшифрувати. Сам архів `.eml` від цього не постраждає.
 
 > Застосунок розрахований на **один процес Uvicorn** (один worker). Планувальник
-> і черга завдань працюють у пам'яті процесу. Для кількох інстансів потрібна
-> зовнішня черга (наприклад, Celery/RQ).
+> працює в пам'яті процесу, а стан задач зберігається в SQLite. Ризикові IMAP-задачі
+> (`sync`, `export`, `test`) виконуються окремими процесами
+> (`python -m app.worker --job-id <id>`); web лише запускає/скасовує їх і показує
+> стан. Watchdog стежить за heartbeat, hard timeout і примусово завершує завислі
+> процеси. Для кількох інстансів потрібна зовнішня черга (наприклад, Celery/RQ).
+
+### Мінімальна перевірка після запуску
+
+```bash
+curl -fsS http://127.0.0.1:8000/health
+# У UI: «Перевірити зв'язок», «Синхронізувати», експорт між двома акаунтами.
+# Сторінка /jobs має показувати прогрес, лог і фінальний статус задачі.
+journalctl -u mailmover -f
+```
 
 ## Налаштування в інтерфейсі
 

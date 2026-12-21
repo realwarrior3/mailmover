@@ -123,16 +123,21 @@ def test_auto_purge_uses_configured_days_and_skips_accounts(repo, storage, ciphe
     assert auto_purge_expired(repo, storage, days=0, now=now).messages == 0
 
 
-def test_auto_purge_jobs_removes_old_finished_only(repo):
+def test_auto_purge_jobs_removes_old_finished_only(repo, storage, cipher):
+    from .conftest import create_account
+
+    account_id = create_account(repo, storage, cipher)
     now = datetime(2024, 6, 1, tzinfo=timezone.utc)
-    old_done = repo.create_job(kind="sync", account_id=1)
-    repo.finish_job(old_done["id"], status="done", log="ok")
-    old_failed = repo.create_job(kind="sync", account_id=1)
-    repo.finish_job(old_failed["id"], status="failed", error="x")
-    recent = repo.create_job(kind="export", account_id=1)
-    repo.finish_job(recent["id"], status="done", log="ok")
-    running = repo.create_job(kind="sync", account_id=1)
-    repo.update_job(running["id"], status="running", started_at=now.isoformat())
+    old_done = repo.create_job(kind="sync", account_id=account_id)
+    repo.finish_job(old_done["id"], "success", "ok")
+    old_failed = repo.create_job(kind="sync", account_id=account_id)
+    repo.finish_job(old_failed["id"], "error", "x", error="x")
+    recent = repo.create_job(kind="export", account_id=account_id)
+    repo.finish_job(recent["id"], "success", "ok")
+    running = repo.create_job(kind="sync", account_id=account_id)
+    repo.update_job(
+        running["id"], {"status": "running", "started_at": now.isoformat()}
+    )
 
     # Backdate old finished jobs.
     with repo.db.connect() as conn:

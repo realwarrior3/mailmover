@@ -896,6 +896,41 @@ class Repository:
             row = conn.execute("SELECT COUNT(*) AS n FROM jobs").fetchone()
         return int(row["n"] if row else 0)
 
+    def get_active_jobs(self) -> list[dict[str, Any]]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE status IN ('queued', 'running') "
+                "ORDER BY created_at ASC"
+            ).fetchall()
+        return [self._job(row) for row in rows if row]
+
+    def has_active_sync(self, account_id: int) -> bool:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM jobs WHERE kind = 'sync' AND account_id = ? "
+                "AND status IN ('queued', 'running') LIMIT 1",
+                (int(account_id),),
+            ).fetchone()
+        return row is not None
+
+    def has_active_export(self, source_account_id: int, target_account_id: int) -> bool:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM jobs WHERE kind = 'export' AND account_id = ? "
+                "AND target_account_id = ? AND status IN ('queued', 'running') LIMIT 1",
+                (int(source_account_id), int(target_account_id)),
+            ).fetchone()
+        return row is not None
+
+    def has_active_test(self, account_id: int) -> bool:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM jobs WHERE kind = 'test' AND account_id = ? "
+                "AND status IN ('queued', 'running') LIMIT 1",
+                (int(account_id),),
+            ).fetchone()
+        return row is not None
+
     def delete_jobs_older_than(self, cutoff_iso: str) -> int:
         with self.db.connect() as conn:
             cursor = conn.execute(
@@ -927,6 +962,64 @@ class Repository:
                 f"UPDATE jobs SET {assignments} WHERE id = ?",
                 (*fields.values(), job_id),
             )
+
+    def merge_job_details(self, job_id: str, values: dict[str, Any]) -> None:
+        """Merge fields into ``jobs.details`` atomically.
+
+        Worker heartbeats and the web watchdog can write details concurrently,
+        so a plain read-modify-write would lose fields from one of them.
+        """
+        if not values:
+            return
+        with self.db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT details FROM jobs WHERE id = ?", (job_id,)
+            ).fetchone()
+            if row is None:
+                return
+            try:
+                details = json.loads(row["details"] or "{}")
+            except (TypeError, ValueError):
+                details = {}
+            if not isinstance(details, dict):
+                details = {}
+            details.update(values)
+            conn.execute(
+                "UPDATE jobs SET details = ? WHERE id = ?",
+                (json.dumps(details, ensure_ascii=False), job_id),
+            )
+
+    def claim_job(self, job_id: str) -> str:
+        """Atomically claim a queued job for a single worker process.
+
+        Returns ``claimed``, ``cancelled``, ``skip`` or ``missing``.  A job with
+        ``cancel_requested`` is finalized as cancelled and never started.
+        """
+        now = iso_now()
+        with self.db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status, cancel_requested FROM jobs WHERE id = ?", (job_id,)
+            ).fetchone()
+            if row is None:
+                return "missing"
+            if row["cancel_requested"]:
+                if row["status"] in {"queued", "running"}:
+                    conn.execute(
+                        "UPDATE jobs SET status = 'cancelled', finished_at = ?, "
+                        "message = 'Скасовано до запуску' WHERE id = ?",
+                        (now, job_id),
+                    )
+                return "cancelled"
+            if row["status"] != "queued":
+                return "skip"
+            cursor = conn.execute(
+                "UPDATE jobs SET status = 'running', started_at = ? "
+                "WHERE id = ? AND status = 'queued'",
+                (now, job_id),
+            )
+            return "claimed" if int(cursor.rowcount or 0) > 0 else "skip"
 
     def start_job(self, job_id: str) -> None:
         self.update_job(job_id, {"status": "running", "started_at": iso_now()})
@@ -972,19 +1065,37 @@ class Repository:
             )
 
     def finish_job(self, job_id: str, status: str, message: str, error: str | None = None) -> None:
+        self.finish_job_if_active(job_id, status, message, error=error)
+
+    def finish_job_if_active(
+        self,
+        job_id: str,
+        status: str,
+        message: str,
+        error: str | None = None,
+        *,
+        allowed: tuple[str, ...] = ("queued", "running"),
+    ) -> bool:
+        """Finalize a job only if it is still active.
+
+        Prevents a late watchdog/worker write from overwriting a job that was
+        already cancelled or completed by the other side.
+        """
         log = ""
         if error:
             log = f"ERROR: {error}\n"
+        placeholders = ", ".join("?" for _ in allowed)
         with self.db.connect() as conn:
-            conn.execute(
-                """
+            cursor = conn.execute(
+                f"""
                 UPDATE jobs
                    SET status = ?, message = ?, finished_at = ?,
                        log = substr(COALESCE(log, '') || ?, -200000)
-                 WHERE id = ?
+                 WHERE id = ? AND status IN ({placeholders})
                 """,
-                (status, message, iso_now(), log, job_id),
+                (status, message, iso_now(), log, job_id, *allowed),
             )
+        return int(cursor.rowcount or 0) > 0
 
     def request_cancel(self, job_id: str) -> None:
         with self.db.connect() as conn:

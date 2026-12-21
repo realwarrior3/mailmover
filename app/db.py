@@ -91,7 +91,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_remote_deleted
 
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL CHECK (kind IN ('sync', 'export')),
+    kind TEXT NOT NULL CHECK (kind IN ('sync', 'export', 'test')),
     status TEXT NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued', 'running', 'success', 'partial', 'error', 'cancelled')),
     account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,

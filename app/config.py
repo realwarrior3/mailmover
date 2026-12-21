@@ -62,8 +62,16 @@ class Settings:
     session_max_age: int = 12 * 60 * 60
     scheduler_enabled: bool = True
     job_workers: int = 2
+    jobs_subprocess: bool = True
     imap_timeout: int = 120
     connect_timeout: int = 15
+    test_timeout_seconds: int = 90
+    sync_timeout_minutes: int = 120
+    export_timeout_minutes: int = 120
+    job_cancel_grace_seconds: int = 15
+    heartbeat_interval_seconds: int = 15
+    heartbeat_stale_seconds: int = 120
+    watchdog_poll_seconds: int = 2
     fetch_batch: int = 40
     page_size: int = 50
     log_level: str = "info"
@@ -93,13 +101,35 @@ class Settings:
             session_max_age=_env_int("MAILMOVER_SESSION_MAX_AGE", 12 * 60 * 60),
             scheduler_enabled=_env_bool("MAILMOVER_SCHEDULER", True),
             job_workers=max(1, _env_int("MAILMOVER_JOB_WORKERS", 2)),
+            jobs_subprocess=_env_bool("MAILMOVER_JOB_SUBPROCESS", True),
             imap_timeout=max(10, _env_int("MAILMOVER_IMAP_TIMEOUT", 120)),
             connect_timeout=max(3, _env_int("MAILMOVER_CONNECT_TIMEOUT", 15)),
+            test_timeout_seconds=max(15, _env_int("MAILMOVER_TEST_TIMEOUT_SECONDS", 90)),
+            sync_timeout_minutes=max(1, _env_int("MAILMOVER_SYNC_TIMEOUT_MINUTES", 120)),
+            export_timeout_minutes=max(1, _env_int("MAILMOVER_EXPORT_TIMEOUT_MINUTES", 120)),
+            job_cancel_grace_seconds=max(5, _env_int("MAILMOVER_JOB_CANCEL_GRACE_SECONDS", 15)),
+            heartbeat_interval_seconds=max(
+                5, _env_int("MAILMOVER_HEARTBEAT_INTERVAL_SECONDS", 15)
+            ),
+            heartbeat_stale_seconds=max(
+                30, _env_int("MAILMOVER_HEARTBEAT_STALE_SECONDS", 120)
+            ),
+            watchdog_poll_seconds=max(1, _env_int("MAILMOVER_WATCHDOG_POLL_SECONDS", 2)),
             fetch_batch=max(1, _env_int("MAILMOVER_FETCH_BATCH", 40)),
             page_size=max(10, _env_int("MAILMOVER_PAGE_SIZE", 50)),
             log_level=os.getenv("MAILMOVER_LOG_LEVEL", "info").strip().lower() or "info",
             access_log=_env_bool("MAILMOVER_ACCESS_LOG", True),
         )
+
+    def job_timeout_seconds(self, kind: str) -> int:
+        """Hard wall-clock limit for one IMAP job."""
+        if kind == "test":
+            return self.test_timeout_seconds
+        if kind == "sync":
+            return self.sync_timeout_minutes * 60
+        if kind == "export":
+            return self.export_timeout_minutes * 60
+        return max(self.test_timeout_seconds, self.sync_timeout_minutes * 60)
 
     @property
     def templates_dir(self) -> Path:

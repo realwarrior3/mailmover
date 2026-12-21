@@ -274,6 +274,7 @@ def test_settings_page_saves_timezone_and_purge_days(client, repo):
         "timezone": "UTC",
         "auto_purge_days": "7",
         "job_log_retention_days": "14",
+        "last_vacuum_at": "",
     }
 
     page = client.get("/settings")

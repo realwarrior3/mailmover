@@ -10,13 +10,11 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.templating import Jinja2Templates
 
-from .imap_conn import test_connection
 from .maintenance import purge_messages
 from .mime import extract_text_preview
 from .repository import Repository
 from .security import csrf_matches, new_csrf_token, verify_admin_password
 from .storage import filename_for_subject
-from .sync_utils import friendly_imap_error
 from .utils import (
     format_dt,
     get_display_timezone,
@@ -87,7 +85,20 @@ templates.env.filters["truncate_text"] = lambda value, length=120: truncate(valu
 templates.env.filters["flag_label"] = lambda value: FLAG_LABELS.get(str(value).casefold(), value)
 templates.env.filters["account_status"] = lambda value: ACCOUNT_STATUS.get(str(value), value)
 templates.env.filters["job_status"] = lambda value: JOB_STATUS.get(str(value), value)
-templates.env.filters["job_kind"] = lambda value: "Синхронізація" if value == "sync" else "Експорт"
+
+
+def _job_kind_label(value: Any) -> str:
+    kind = str(value or "")
+    if kind == "sync":
+        return "Синхронізація"
+    if kind == "export":
+        return "Експорт"
+    if kind == "test":
+        return "Перевірка з'єднання"
+    return kind or "Завдання"
+
+
+templates.env.filters["job_kind"] = _job_kind_label
 
 
 def render(request: Request, name: str, status_code: int = 200, **context: Any):
@@ -599,11 +610,12 @@ def account_test(request: Request, account_id: int, csrf_token: str = Form("")):
     if manager.is_sync_running(account_id):
         flash(request, "Спочатку дочекайтеся завершення синхронізації.", "error")
         return RedirectResponse(f"/accounts/{account_id}", status_code=303)
-    if not manager.start_test(account_id):
+    job_id = manager.start_test(account_id)
+    if not job_id:
         flash(request, "Перевірка вже виконується або сервіс зайнятий.", "error")
         return RedirectResponse(f"/accounts/{account_id}", status_code=303)
-    flash(request, "Перевірку з'єднання запущено у фоні. Оновіть сторінку за кілька секунд.", "success")
-    return RedirectResponse(f"/accounts/{account_id}", status_code=303)
+    flash(request, "Перевірку з'єднання запущено у фоні.", "success")
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 @router.post("/accounts/{account_id}/sync", name="account_sync")
 def account_sync(request: Request, account_id: int, csrf_token: str = Form("")):

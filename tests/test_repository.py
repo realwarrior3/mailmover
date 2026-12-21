@@ -232,12 +232,22 @@ def test_list_messages_query_escapes_wildcards(repo, storage, cipher):
 
 
 def test_runtime_settings_defaults_and_update(repo):
-    assert repo.get_settings() == {"timezone": "system", "auto_purge_days": "30", "job_log_retention_days": "30"}
+    assert repo.get_settings() == {
+        "timezone": "system",
+        "auto_purge_days": "30",
+        "job_log_retention_days": "30",
+        "last_vacuum_at": "",
+    }
     assert repo.get_setting("timezone") == "system"
     assert repo.get_setting("unknown", "fallback") == "fallback"
 
     repo.update_settings({"timezone": "UTC", "auto_purge_days": 7, "job_log_retention_days": 14, "ignored": "x"})
-    assert repo.get_settings() == {"timezone": "UTC", "auto_purge_days": "7", "job_log_retention_days": "14"}
+    assert repo.get_settings() == {
+        "timezone": "UTC",
+        "auto_purge_days": "7",
+        "job_log_retention_days": "14",
+        "last_vacuum_at": "",
+    }
     assert repo.get_setting("auto_purge_days") == "7"
 
 

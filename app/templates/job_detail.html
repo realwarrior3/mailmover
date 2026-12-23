@@ -42,10 +42,12 @@
       {% if job.details.get('worker_started_at') %}<dt>Запуск worker-процесу</dt><dd>{{ job.details.get('worker_started_at') }}</dd>{% endif %}
       {% if job.details.get('exit_code') is not none %}<dt>Код завершення</dt><dd class="mono">{{ job.details.get('exit_code') }}</dd>{% endif %}
       {% if job.details.get('stop_reason') %}<dt>Причина завершення процесу</dt><dd class="mono">{{ job.details.get('stop_reason') }}</dd>{% endif %}
+      {% if job.details.get('restore') %}<dt>Режим</dt><dd>Відновлення в той самий акаунт</dd>{% endif %}
       {% if job.details.get('target_prefix') %}<dt>Префікс</dt><dd class="mono">{{ job.details.get('target_prefix') }}</dd>{% endif %}
       {% if job.details.get('folder_ids') %}<dt>Папок вибрано</dt><dd>{{ job.details.get('folder_ids')|length }}</dd>{% endif %}
       {% if job.details.get('message_count') %}<dt>Листів вибрано</dt><dd>{{ job.details.get('message_count') }}</dd>{% endif %}
-      {% if job.details.get('force') %}<dt>Повторний експорт</dt><dd>так</dd>{% endif %}
+      {% if job.details.get('only_missing') %}<dt>Лише відсутні на сервері</dt><dd>так</dd>{% endif %}
+      {% if job.details.get('force') %}<dt>Повторний перенос</dt><dd>так</dd>{% endif %}
     </dl>
   </section>
 

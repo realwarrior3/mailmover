@@ -9,7 +9,8 @@
   </div>
   <div class="page-actions">
     <a href="/accounts/{{ account.id }}/browse" class="btn">Переглянути листи</a>
-    <a href="/exports?source_account_id={{ account.id }}" class="btn">Експорт</a>
+    <a href="/exports?source_account_id={{ account.id }}&target_account_id={{ account.id }}" class="btn">Відновити</a>
+    <a href="/exports?source_account_id={{ account.id }}" class="btn btn-ghost">Експорт</a>
     <a href="/accounts/{{ account.id }}/edit" class="btn btn-ghost">Редагувати</a>
   </div>
 </div>

@@ -3,9 +3,15 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <p class="eyebrow">Перенесення пошти</p>
-    <h1>Експорт між акаунтами</h1>
-    <p class="muted">Виберіть папки джерела. Ієрархія папок, сирі листи, прапорці та internal date зберігаються.</p>
+    <p class="eyebrow">Перенесення та відновлення пошти</p>
+    <h1>{% if same_account %}Відновлення в той самий акаунт{% else %}Експорт між акаунтами{% endif %}</h1>
+    <p class="muted">
+      {% if same_account %}
+        Відновлення створює нові листи на IMAP-сервері з локального архіву (нові UID). За замовчуванням безпечніше відновлювати в префікс <code>Restored</code>.
+      {% else %}
+        Виберіть папки джерела. Ієрархія папок, сирі листи, прапорці та internal date зберігаються.
+      {% endif %}
+    </p>
   </div>
 </div>
 
@@ -72,9 +78,12 @@
   </div>
 
   {% if not target %}
-    <div class="flash flash-warning">Виберіть цільовий акаунт, щоб запустити експорт.</div>
-  {% elif target.id == source.id %}
-    <div class="flash flash-error">Джерело та ціль не можуть бути одним акаунтом.</div>
+    <div class="flash flash-warning">Виберіть цільовий акаунт, щоб запустити {% if source and same_account %}відновлення{% else %}експорт{% endif %}.</div>
+  {% elif same_account %}
+    <div class="flash flash-warning">
+      Вибрано той самий акаунт. IMAP не «відновлює» старий UID — буде створено нові листи.
+      Щоб уникнути дублікатів, залиште ввімкненим режим «лише видалені на сервері» або використовуйте префікс <code>Restored</code>.
+    </div>
   {% endif %}
 
   <form method="post" action="/exports/folders" class="card" id="export-form">
@@ -118,29 +127,41 @@
     <div class="form-grid export-options">
       <label class="field">
         <span>Цільовий префікс папок</span>
-        <input type="text" name="target_prefix" placeholder="Наприклад, Imported">
-        <small>Порожньо — зберегти шляхи як у джерелі. <code>Imported</code> створить <code>Imported/...</code>.</small>
+        <input type="text" name="target_prefix" value="{% if same_account %}Restored{% endif %}" placeholder="Наприклад, Imported">
+        <small>
+          Порожньо — зберегти шляхи як у джерелі. <code>Restored</code> створить <code>Restored/...</code>.
+          {% if same_account %}Для відновлення в оригінальні папки приберіть префікс.{% endif %}
+        </small>
       </label>
       <div class="check-group compact-checks">
+        <label class="check">
+          <input type="checkbox" name="only_missing" value="1" {% if same_account %}checked{% endif %}>
+          <span>Лише листи, яких немає на сервері (<code>remote_deleted</code>)</span>
+        </label>
         <label class="check">
           <input type="checkbox" name="include_deleted" value="1">
           <span>Переносити прапорець <code>\Deleted</code></span>
         </label>
         <label class="check">
           <input type="checkbox" name="force" value="1">
-          <span>Повторно експортувати вже перенесені листи</span>
+          <span>Повторно переносити вже перенесені листи</span>
         </label>
       </div>
     </div>
 
     <div class="alert alert-info">
-      За замовчуванням повторний експорт пропускає листи, які вже були успішно додані в цю саму цільову папку.
+      {% if same_account %}
+        Режим відновлення: локальні копії не змінюються, на сервер додаються нові листи через IMAP APPEND.
+        Якщо після відновлення потрібно оновити статуси, запустіть синхронізацію акаунта.
+      {% else %}
+        За замовчуванням повторний експорт пропускає листи, які вже були успішно додані в цю саму цільову папку.
+      {% endif %}
       Прапорці <code>\Recent</code> не переносяться, бо це тимчасовий стан сесії IMAP.
     </div>
 
     <div class="form-actions">
-      <button type="submit" class="btn btn-primary" {% if not target or target.id == source.id %}disabled{% endif %}>
-        Почати експорт вибраних папок
+      <button type="submit" class="btn btn-primary" {% if not target %}disabled{% endif %}>
+        {% if same_account %}Почати відновлення вибраних папок{% else %}Почати експорт вибраних папок{% endif %}
       </button>
       <a href="/accounts/{{ source.id }}/browse" class="btn btn-ghost">Вибрати окремі листи</a>
     </div>

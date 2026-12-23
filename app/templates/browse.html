@@ -10,6 +10,7 @@
   <div class="page-actions">
     <a href="/accounts/{{ account.id }}" class="btn btn-ghost">До акаунта</a>
     <a href="/exports?source_account_id={{ account.id }}" class="btn">Експорт папок</a>
+    <a href="/exports?source_account_id={{ account.id }}&target_account_id={{ account.id }}" class="btn btn-primary">Відновити в цей акаунт</a>
   </div>
 </div>
 
@@ -54,17 +55,23 @@
                 <span>Цільовий акаунт</span>
                 <select name="target_account_id" required>
                   {% for target in target_accounts %}
-                    <option value="{{ target.id }}">{{ target.name }} &lt;{{ target.email }}&gt;</option>
+                    <option value="{{ target.id }}" {% if target.id == account.id %}selected{% endif %}>
+                      {% if target.id == account.id %}Цей самий акаунт (відновлення): {% endif %}{{ target.name }} &lt;{{ target.email }}&gt;
+                    </option>
                   {% endfor %}
                 </select>
+              </label>
+              <label class="check-inline" title="Для відновлення у той самий акаунт корисно переносити лише листи, позначені як відсутні на сервері.">
+                <input type="checkbox" name="only_missing" value="1">
+                <span>Лише відсутні на сервері</span>
               </label>
               <label class="check-inline">
                 <input type="checkbox" name="include_deleted" value="1">
                 <span>Разом з \Deleted</span>
               </label>
-              <button type="submit" class="btn btn-primary btn-small">Експортувати вибрані</button>
+              <button type="submit" class="btn btn-primary btn-small">Експортувати/відновити вибрані</button>
             {% else %}
-              <span class="muted small">Щоб експортувати листи, додайте ще один акаунт.</span>
+              <span class="muted small">Немає доступних акаунтів для експорту.</span>
             {% endif %}
           </div>
         </div>

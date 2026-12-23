@@ -688,6 +688,7 @@ class Repository:
         *,
         folder_ids: Iterable[int] | None = None,
         message_ids: Iterable[int] | None = None,
+        only_missing: bool = False,
         batch_size: int = 200,
     ) -> Iterator[dict[str, Any]]:
         folders = sorted({int(value) for value in (folder_ids or [])})
@@ -697,6 +698,10 @@ class Repository:
             for start in range(0, len(messages), 500):
                 chunk = messages[start : start + 500]
                 placeholders = ",".join("?" for _ in chunk)
+                where = [f"m.account_id = ? AND m.id IN ({placeholders})"]
+                params: list[Any] = [account_id, *chunk]
+                if only_missing:
+                    where.append("m.remote_deleted = 1")
                 with self.db.connect() as conn:
                     rows = conn.execute(
                         f"""
@@ -705,10 +710,10 @@ class Repository:
                                f.delimiter AS folder_delimiter
                           FROM messages m
                           JOIN folders f ON f.id = m.folder_id
-                         WHERE m.account_id = ? AND m.id IN ({placeholders})
+                         WHERE {' AND '.join(where)}
                          ORDER BY m.id
                         """,
-                        [account_id, *chunk],
+                        params,
                     ).fetchall()
                 for row in rows:
                     yield self._message(row)
@@ -720,6 +725,7 @@ class Repository:
             placeholders = ",".join("?" for _ in folders)
             folder_sql = f" AND m.folder_id IN ({placeholders})"
             folder_params = folders
+        missing_sql = " AND m.remote_deleted = 1" if only_missing else ""
 
         last_id = 0
         while True:
@@ -731,7 +737,7 @@ class Repository:
                            f.delimiter AS folder_delimiter
                       FROM messages m
                       JOIN folders f ON f.id = m.folder_id
-                     WHERE m.account_id = ? AND m.id > ? {folder_sql}
+                     WHERE m.account_id = ? AND m.id > ? {folder_sql}{missing_sql}
                      ORDER BY m.id
                      LIMIT ?
                     """,
@@ -749,6 +755,7 @@ class Repository:
         *,
         folder_ids: Iterable[int] | None = None,
         message_ids: Iterable[int] | None = None,
+        only_missing: bool = False,
     ) -> int:
         folders = sorted({int(value) for value in (folder_ids or [])})
         messages = sorted({int(value) for value in (message_ids or [])})
@@ -762,6 +769,8 @@ class Repository:
             placeholders = ",".join("?" for _ in folders)
             where.append(f"folder_id IN ({placeholders})")
             params.extend(folders)
+        if only_missing:
+            where.append("remote_deleted = 1")
         with self.db.connect() as conn:
             row = conn.execute(
                 f"SELECT COUNT(*) AS n FROM messages WHERE {' AND '.join(where)}", params

@@ -316,10 +316,11 @@ class JobManager:
         target_prefix: str = "",
         include_deleted: bool = False,
         force: bool = False,
+        only_missing: bool = False,
     ) -> str | None:
         source = self.repo.get_account(source_account_id)
         target = self.repo.get_account(target_account_id)
-        if not source or not target or source_account_id == target_account_id:
+        if not source or not target:
             return None
         key = (int(source_account_id), int(target_account_id))
         if self._subprocess_jobs and self.repo.has_active_export(*key):
@@ -342,6 +343,8 @@ class JobManager:
             "message_count": len(message_list),
             "include_deleted": bool(include_deleted),
             "force": bool(force),
+            "only_missing": bool(only_missing),
+            "restore": int(source_account_id) == int(target_account_id),
             "trigger": "manual",
             "started_by": "manual",
             "mode": "subprocess" if self._subprocess_jobs else "inprocess-legacy",
@@ -372,6 +375,7 @@ class JobManager:
                     target_prefix,
                     include_deleted,
                     force,
+                    only_missing,
                 )
             return str(job["id"])
         except Exception as exc:
@@ -583,6 +587,7 @@ class JobManager:
         target_prefix: str,
         include_deleted: bool,
         force: bool,
+        only_missing: bool = False,
     ) -> None:
         try:
             job = self.repo.get_job(job_id)
@@ -600,6 +605,7 @@ class JobManager:
                 target_prefix=target_prefix,
                 include_deleted=include_deleted,
                 force=force,
+                only_missing=only_missing,
             )
         except Exception as exc:
             self.repo.append_job_log(job_id, traceback.format_exc())

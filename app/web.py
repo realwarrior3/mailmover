@@ -756,7 +756,8 @@ def browse(
         message["folder_display"] = "/".join(message.get("folder_path_parts") or [])
     pages = max(1, math.ceil(total / settings.page_size))
     accounts = repo.list_accounts()
-    target_accounts = [item for item in accounts if int(item["id"]) != account_id]
+    other_accounts = [item for item in accounts if int(item["id"]) != account_id]
+    target_accounts = [account, *other_accounts]
     return render(
         request,
         "browse.html",
@@ -770,6 +771,7 @@ def browse(
         total=total,
         total_in_account=total_in_account,
         target_accounts=target_accounts,
+        other_accounts=other_accounts,
     )
 
 
@@ -794,7 +796,8 @@ def message_detail(request: Request, account_id: int, message_id: int):
         "folder_remote_name", ""
     )
     accounts = repo.list_accounts()
-    target_accounts = [item for item in accounts if int(item["id"]) != account_id]
+    other_accounts = [item for item in accounts if int(item["id"]) != account_id]
+    target_accounts = [account, *other_accounts]
     return render(
         request,
         "message.html",
@@ -803,6 +806,7 @@ def message_detail(request: Request, account_id: int, message_id: int):
         preview=preview,
         folder_display=folder_display,
         target_accounts=target_accounts,
+        other_accounts=other_accounts,
     )
 
 
@@ -843,8 +847,7 @@ def exports_page(
     target_id = parse_int(target_account_id, 0) if str(target_account_id or "").strip() else None
     source = repo.get_account(source_id) if source_id and source_id > 0 else None
     target = repo.get_account(target_id) if target_id and target_id > 0 else None
-    if source_id and target_id and source_id == target_id:
-        target = None
+    same_account = bool(source and target and int(source["id"]) == int(target["id"]))
     folders: list[dict[str, Any]] = []
     if source:
         folders = repo.list_folders(int(source["id"]))
@@ -861,6 +864,7 @@ def exports_page(
         accounts=accounts,
         source=source,
         target=target,
+        same_account=same_account,
         folders=folders,
     )
 
@@ -874,18 +878,24 @@ def export_folders(
     target_prefix: str = Form(""),
     include_deleted: bool = Form(False),
     force: bool = Form(False),
+    only_missing: bool = Form(False),
     csrf_token: str = Form(""),
 ):
     verify_csrf(request, csrf_token)
     repo = get_repo(request)
     target_prefix = target_prefix.strip()
+    same_account = int(source_account_id) == int(target_account_id)
     valid_ids = []
     for folder_id in folder_ids:
         folder = repo.get_folder_by_id(folder_id, source_account_id)
         if folder:
             valid_ids.append(folder_id)
     if not valid_ids:
-        flash(request, "Виберіть хоча б одну папку для експорту.", "error")
+        flash(
+            request,
+            "Виберіть хоча б одну папку для відновлення." if same_account else "Виберіть хоча б одну папку для експорту.",
+            "error",
+        )
         return RedirectResponse(
             f"/exports?source_account_id={source_account_id}&target_account_id={target_account_id}",
             status_code=303,
@@ -897,11 +907,20 @@ def export_folders(
         target_prefix=target_prefix,
         include_deleted=include_deleted,
         force=force,
+        only_missing=only_missing,
     )
     if not job_id:
-        flash(request, "Не вдалося створити завдання експорту.", "error")
+        flash(
+            request,
+            "Не вдалося створити завдання відновлення." if same_account else "Не вдалося створити завдання експорту.",
+            "error",
+        )
         return RedirectResponse("/exports", status_code=303)
-    flash(request, "Експорт запущено у фоні.", "success")
+    flash(
+        request,
+        "Відновлення запущено у фоні." if same_account else "Експорт запущено у фоні.",
+        "success",
+    )
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
@@ -912,13 +931,20 @@ def export_selected_messages(
     target_account_id: int = Form(...),
     message_ids: list[int] = Form([]),
     include_deleted: bool = Form(False),
+    only_missing: bool = Form(False),
+    force: bool = Form(False),
     csrf_token: str = Form(""),
 ):
     verify_csrf(request, csrf_token)
     repo = get_repo(request)
+    same_account = int(source_account_id) == int(target_account_id)
     messages = repo.get_messages_by_ids(source_account_id, message_ids)
     if not messages:
-        flash(request, "Не вибрано жодного листа для експорту.", "error")
+        flash(
+            request,
+            "Не вибрано жодного листа для відновлення." if same_account else "Не вибрано жодного листа для експорту.",
+            "error",
+        )
         return RedirectResponse(
             f"/accounts/{source_account_id}/browse", status_code=303
         )
@@ -927,13 +953,22 @@ def export_selected_messages(
         target_account_id,
         message_ids=[int(message["id"]) for message in messages],
         include_deleted=include_deleted,
+        only_missing=only_missing,
+        force=force,
     )
     if not job_id:
-        flash(request, "Не вдалося створити завдання експорту.", "error")
+        flash(
+            request,
+            "Не вдалося створити завдання відновлення." if same_account else "Не вдалося створити завдання експорту.",
+            "error",
+        )
         return RedirectResponse(
             f"/accounts/{source_account_id}/browse", status_code=303
         )
-    flash(request, f"Експорт {len(messages)} листів запущено у фоні.", "success")
+    if same_account:
+        flash(request, f"Відновлення {len(messages)} листів запущено у фоні.", "success")
+    else:
+        flash(request, f"Експорт {len(messages)} листів запущено у фоні.", "success")
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 

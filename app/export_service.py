@@ -82,13 +82,9 @@ class ExportService:
         target_prefix: str = "",
         include_deleted: bool = False,
         force: bool = False,
+        only_missing: bool = False,
     ) -> ExportStats:
         stats = ExportStats()
-        if source_account_id == target_account_id:
-            message = "Джерело та ціль не можуть бути одним акаунтом"
-            self.repo.finish_job(job_id, "error", message, error=message)
-            return stats
-
         source = self.repo.get_account(source_account_id)
         target = self.repo.get_account(target_account_id)
         if not source or not target:
@@ -96,18 +92,42 @@ class ExportService:
             self.repo.finish_job(job_id, "error", message, error=message)
             return stats
 
+        is_restore = int(source_account_id) == int(target_account_id)
+        action = "Відновлення" if is_restore else "Експорт"
         self.repo.start_job(job_id)
-        self._log(
-            job_id,
-            f"Експорт {source['name']} → {target['name']} "
-            f"({target['host']}:{target['port']})",
-        )
+        if is_restore:
+            self._log(
+                job_id,
+                f"Відновлення в той самий акаунт: {source['name']} <{source.get('email', '')}> "
+                f"({target['host']}:{target['port']})",
+            )
+            self._log(
+                job_id,
+                "Увага: IMAP APPEND створює нові листи (нові UID). "
+                "Можливі дублікати, якщо лист уже існує на сервері.",
+            )
+        else:
+            self._log(
+                job_id,
+                f"Експорт {source['name']} → {target['name']} "
+                f"({target['host']}:{target['port']})",
+            )
+        if only_missing:
+            self._log(job_id, "Фільтр: лише листи, яких немає на сервері (remote_deleted).")
+
         total = self.repo.count_export_messages(
-            source_account_id, folder_ids=folder_ids, message_ids=message_ids
+            source_account_id,
+            folder_ids=folder_ids,
+            message_ids=message_ids,
+            only_missing=only_missing,
         )
         self.repo.update_job(job_id, {"progress_total": total})
         if total == 0:
-            message = "Немає листів для експорту"
+            message = (
+                "Немає листів для відновлення (за вибраним фільтром)"
+                if is_restore or only_missing
+                else "Немає листів для експорту"
+            )
             self.repo.finish_job(job_id, "success", message)
             self._log(job_id, message)
             return stats
@@ -129,6 +149,7 @@ class ExportService:
                         source_account_id,
                         folder_ids=folder_ids,
                         message_ids=message_ids,
+                        only_missing=only_missing,
                     ),
                     start=1,
                 ):
@@ -157,6 +178,27 @@ class ExportService:
                                 job_id,
                                 f"  Лист #{message['id']}: попередній запис експорту не підтверджено на цільовому сервері; експортуємо повторно",
                             )
+                        else:
+                            duplicate_uid = self._find_existing_target_uid(
+                                client, target_folder, message, job_id
+                            )
+                            if duplicate_uid is not None:
+                                if duplicate_uid >= 0:
+                                    self.repo.record_export(
+                                        int(message["id"]),
+                                        target_account_id,
+                                        target_folder,
+                                        None if duplicate_uid == 0 else duplicate_uid,
+                                        None,
+                                        "skip: already exists on target (matched by Message-ID)",
+                                    )
+                                stats.skipped += 1
+                                self._log(
+                                    job_id,
+                                    f"  Лист #{message['id']}: вже існує у «{target_folder}» (Message-ID збігся або перевірка ненадійна); пропускаю",
+                                )
+                                self.repo.advance_job_progress(job_id, 1, progress_text)
+                                continue
 
                     try:
                         created = self._ensure_target_folder(
@@ -226,6 +268,73 @@ class ExportService:
             self._log(job_id, f"ERROR: {message}")
             self.repo.finish_job(job_id, "error", message, error=message)
             return stats
+
+    def _find_existing_target_uid(
+        self,
+        client: IMAPClient,
+        target_folder: str,
+        message: dict[str, Any],
+        job_id: str,
+    ) -> int | None:
+        """Return UID of an already-present message matched by Message-ID.
+
+        Used when there is no local export_map record (common for same-account
+        restore). On lookup errors we return None and let normal export proceed
+        only when the caller decides it is safe; callers should prefer skipping on
+        uncertainty for restore/idempotency-sensitive paths.
+        """
+        message_id = str(message.get("message_id") or "").strip()
+        if not message_id:
+            return None
+        try:
+            if target_folder.upper() != "INBOX" and not client.folder_exists(target_folder):
+                return None
+            select = client.select_folder(target_folder, readonly=True)
+        except Exception as exc:
+            self._log(
+                job_id,
+                f"  Не вдалося перевірити наявність листа у \"{target_folder}\": "
+                f"{friendly_imap_error(exc)}; пропускаю для уникнення дубліката",
+            )
+            return -1
+        try:
+            found = client.search(["HEADER", "MESSAGE-ID", message_id])
+        except Exception:
+            try:
+                uids = client.search("ALL")
+            except Exception as exc:
+                self._log(
+                    job_id,
+                    f"  Не вдалося перевірити Message-ID у \"{target_folder}\": "
+                    f"{friendly_imap_error(exc)}; пропускаю для уникнення дубліката",
+                )
+                return -1
+            needle = message_id.casefold().encode("utf-8", errors="ignore")
+            for start in range(0, len(uids), 200):
+                batch = uids[start : start + 200]
+                try:
+                    data = client.fetch(batch, ["BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]"])
+                except Exception as exc:
+                    self._log(
+                        job_id,
+                        f"  Не вдалося прочитати заголовки у \"{target_folder}\": "
+                        f"{friendly_imap_error(exc)}; пропускаю для уникнення дубліката",
+                    )
+                    return -1
+                for uid, item in data.items():
+                    raw = item.get(b"BODY[HEADER.FIELDS (MESSAGE-ID)]") or item.get(b"BODY[]") or b""
+                    if isinstance(raw, bytes) and needle in raw.casefold():
+                        try:
+                            return int(uid)
+                        except Exception:
+                            return 0
+            return None
+        if not found:
+            return None
+        try:
+            return int(found[0])
+        except Exception:
+            return 0
 
     def _export_record_is_valid(
         self,

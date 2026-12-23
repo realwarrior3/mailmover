@@ -208,6 +208,7 @@ def _run_export(
         target_prefix=str(details.get("target_prefix") or ""),
         include_deleted=bool(details.get("include_deleted")),
         force=bool(details.get("force")),
+        only_missing=bool(details.get("only_missing")),
     )
     return _worker_exit_code(repo, str(job["id"]))
 

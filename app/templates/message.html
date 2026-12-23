@@ -54,7 +54,7 @@
 
     {% if target_accounts %}
       <section class="card">
-        <div class="card-head compact"><h2>Експорт листа</h2></div>
+        <div class="card-head compact"><h2>Експорт / відновлення листа</h2></div>
         <form method="post" action="/exports/messages" class="stack">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="source_account_id" value="{{ account.id }}">
@@ -63,15 +63,22 @@
             <span>Цільовий акаунт</span>
             <select name="target_account_id" required>
               {% for target in target_accounts %}
-                <option value="{{ target.id }}">{{ target.name }} &lt;{{ target.email }}&gt;</option>
+                <option value="{{ target.id }}" {% if target.id == account.id %}selected{% endif %}>
+                  {% if target.id == account.id %}Цей самий акаунт (відновлення): {% endif %}{{ target.name }} &lt;{{ target.email }}&gt;
+                </option>
               {% endfor %}
             </select>
+          </label>
+          <label class="check">
+            <input type="checkbox" name="only_missing" value="1">
+            <span>Лише якщо листа немає на сервері</span>
           </label>
           <label class="check">
             <input type="checkbox" name="include_deleted" value="1">
             <span>Зберегти прапорець \Deleted</span>
           </label>
-          <button type="submit" class="btn btn-primary">Експортувати лист</button>
+          <p class="muted small">Для відновлення в той самий акаунт буде створено новий лист (новий UID). Щоб відновити в оригінальну папку/з префіксом, використовуйте сторінку «Відновити в цей акаунт».</p>
+          <button type="submit" class="btn btn-primary">Виконати</button>
         </form>
       </section>
     {% endif %}
